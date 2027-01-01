@@ -1,0 +1,90 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --bg: #F4F6FA;
+  --surface: #FFFFFF;
+  --surface-tint: #F8FAFD;
+  --line: #E2E8F0;
+  --line-strong: #CBD5E1;
+  --ink: #0A1329;
+  --ink-2: #334155;
+  --ink-3: #64748B;
+  --cobalt: #1E5BF0;
+  --cobalt-soft: #EFF4FF;
+  --teal: #0D9488;
+  --good: #059669;
+  --good-bg: #ECFDF5;
+  --warn: #B45309;
+  --warn-bg: #FFFBEB;
+  --bad: #B91C1C;
+  --bad-bg: #FEF2F2;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg);
+    color: var(--ink);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  button, a {
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.bi-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(10, 19, 41, 0.03), 0 8px 24px -14px rgba(10, 19, 41, 0.08);
+}
+
+.bi-kpi {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(10, 19, 41, 0.03), 0 8px 24px -16px rgba(10, 19, 41, 0.07);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.bi-kpi:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+
+/* Smooth highlight animation for real-time updated rows */
+@keyframes rowFlash {
+  0% {
+    background-color: rgba(30, 91, 240, 0.14);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.row-flash {
+  animation: rowFlash 1.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row-flash, .bi-kpi {
+    animation: none;
+    transition: none;
+  }
+}

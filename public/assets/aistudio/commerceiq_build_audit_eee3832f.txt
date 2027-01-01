@@ -1,0 +1,577 @@
+COMMERCEIQ BUILD AUDIT
+
+========== PROJECT FILE INVENTORY ==========
+G:\CommerceIQ\src\check_kafka_dependency.py
+G:\CommerceIQ\src\initialize_hive.py
+G:\CommerceIQ\src\register_hive_tables.py
+G:\CommerceIQ\src\validate_hive_tables.py
+G:\CommerceIQ\src\agents\registry.py
+G:\CommerceIQ\src\agents\router.py
+G:\CommerceIQ\src\agents\sql_analyst.py
+G:\CommerceIQ\src\agents\sql_security.py
+G:\CommerceIQ\src\agents\__init__.py
+G:\CommerceIQ\src\analytics\build_curated_layer.py
+G:\CommerceIQ\src\analytics\business_kpis.py
+G:\CommerceIQ\src\analytics\compare_fpgrowth_models.py
+G:\CommerceIQ\src\analytics\customer_retention_analysis.py
+G:\CommerceIQ\src\analytics\customer_rfm.py
+G:\CommerceIQ\src\analytics\customer_segment_analysis.py
+G:\CommerceIQ\src\analytics\data_quality.py
+G:\CommerceIQ\src\analytics\generate_fpgrowth_synthetic_baskets.py
+G:\CommerceIQ\src\analytics\product_fpgrowth.py
+G:\CommerceIQ\src\analytics\readable_market_basket.py
+G:\CommerceIQ\src\analytics\sales_breakdown.py
+G:\CommerceIQ\src\analytics\status_aware_kpis.py
+G:\CommerceIQ\src\analytics\train_fpgrowth_augmented.py
+G:\CommerceIQ\src\analytics\validate_customer_rfm.py
+G:\CommerceIQ\src\analytics\validate_fact_table.py
+G:\CommerceIQ\src\ingestion\generic_ingestion.py
+G:\CommerceIQ\src\ingestion\ingest_olist.py
+G:\CommerceIQ\src\ingestion\profile_olist.py
+G:\CommerceIQ\src\ingestion\validate_generic_ingestion.py
+G:\CommerceIQ\src\ml\customer_churn_prediction.py
+G:\CommerceIQ\src\ml\customer_churn_prediction_v2.py
+G:\CommerceIQ\src\ml\customer_repeat_prediction_v3.py
+G:\CommerceIQ\src\ml\customer_segmentation.py
+G:\CommerceIQ\src\ml\evaluate_customer_segmentation.py
+G:\CommerceIQ\src\ml\evaluate_repeat_model_v3.py
+G:\CommerceIQ\src\ml\evaluate_repeat_model_v3_180d.py
+G:\CommerceIQ\src\ml\generate_als_synthetic_data.py
+G:\CommerceIQ\src\ml\inspect_als_schema.py
+G:\CommerceIQ\src\ml\profile_als_categories.py
+G:\CommerceIQ\src\ml\profile_als_customer_preferences.py
+G:\CommerceIQ\src\ml\profile_als_data.py
+G:\CommerceIQ\src\ml\profile_als_eligibility.py
+G:\CommerceIQ\src\ml\profile_als_product_coverage.py
+G:\CommerceIQ\src\ml\review_analytics.py
+G:\CommerceIQ\src\ml\review_sentiment_analysis.py
+G:\CommerceIQ\src\ml\train_als_genuine_baseline.py
+G:\CommerceIQ\src\ml\train_als_model.py
+G:\CommerceIQ\src\ml\train_churn_model.py
+G:\CommerceIQ\src\ml\train_churn_model_v2.py
+G:\CommerceIQ\src\ml\train_repeat_model_v3.py
+G:\CommerceIQ\src\ml\tune_customer_clusters.py
+G:\CommerceIQ\src\ml\validate_churn_v2.py
+G:\CommerceIQ\src\ml\validate_repeat_v3.py
+G:\CommerceIQ\src\streaming\commerceiq_kafka_consumer.py
+G:\CommerceIQ\src\streaming\commerceiq_kafka_consumer_clean.py
+G:\CommerceIQ\src\streaming\commerceiq_order_producer.py
+G:\CommerceIQ\tests\test_sql_analyst.py
+G:\CommerceIQ\tests\test_sql_analyst_response.py
+G:\CommerceIQ\tests\test_sql_analyst_spark.py
+G:\CommerceIQ\config\agents\dataset_registry.backup.json
+G:\CommerceIQ\config\agents\dataset_registry.before_leaf_fix.json
+G:\CommerceIQ\config\agents\dataset_registry.json
+G:\CommerceIQ\config\datasets\olist.json
+
+========== EXISTING TEST FILES ==========
+
+--- G:\CommerceIQ\tests\test_sql_analyst.py ---
+import pytest
+
+from src.agents.sql_security import validate_read_only_query, get_referenced_tables
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT 1 AS number",
+        "SELECT * FROM overall_business_kpis",
+        "SELECT * FROM customer_rfm",
+        "SELECT * FROM category_sales",
+        "SELECT 1 AS number UNION ALL SELECT 2 AS number",
+        "WITH sales AS (SELECT * FROM category_sales) SELECT * FROM sales",
+    ],
+)
+def test_valid_read_only_queries(query):
+    """Registered datasets and safe SELECT queries should be accepted."""
+    assert validate_read_only_query(query)
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * FROM unknown_dataset",
+        "DROP TABLE overall_business_kpis",
+        "DELETE FROM overall_business_kpis",
+        "SELECT * FROM private_schema.customers",
+        "SELECT 1; SELECT 2",
+        "",
+    ],
+)
+def test_invalid_queries_are_rejected(query):
+    """Unknown tables and prohibited SQL operations should be rejected."""
+    with pytest.raises(ValueError):
+        validate_read_only_query(query)
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("SELECT * FROM overall_business_kpis", ["overall_business_kpis"]),
+        (
+            "SELECT * FROM customer_rfm JOIN customer_segments "
+            "ON customer_rfm.customer_unique_id = customer_segments.customer_unique_id",
+            ["customer_rfm", "customer_segments"],
+        ),
+        (
+            "WITH sales AS (SELECT * FROM category_sales) SELECT * FROM sales",
+            ["category_sales"],
+        ),
+        ("SELECT 1 AS number", []),
+    ],
+)
+def test_referenced_registered_datasets(query, expected):
+    """Only physical registered datasets should be returned."""
+    assert get_referenced_tables(query) == expected
+
+
+def test_unknown_dataset_reference_is_rejected():
+    """Unregistered tables must not be returned as allowed references."""
+    with pytest.raises(ValueError):
+        get_referenced_tables("SELECT * FROM unknown_dataset")
+
+--- G:\CommerceIQ\tests\test_sql_analyst_response.py ---
+import pytest
+
+import src.agents.sql_analyst as analyst
+
+
+def test_successful_query_response(monkeypatch):
+    expected = {"columns": ["number"], "rows": [{"number": 1}]}
+
+    monkeypatch.setattr(
+        analyst,
+        "execute_query_result",
+        lambda *args, **kwargs: expected
+    )
+
+    response = analyst.execute_query_response(None, "SELECT 1")
+
+    assert response == {
+        "status": "success",
+        "data": expected,
+        "error": None
+    }
+
+
+@pytest.mark.parametrize(
+    "exception, expected_code",
+    [
+        (ValueError("Invalid SQL syntax"), "INVALID_QUERY"),
+        (FileNotFoundError("Dataset missing"), "DATASET_UNAVAILABLE"),
+        (TimeoutError("Query timed out"), "QUERY_TIMEOUT"),
+        (RuntimeError("Internal database failure"), "QUERY_EXECUTION_FAILED"),
+    ],
+)
+def test_structured_error_responses(monkeypatch, exception, expected_code):
+    def raise_error(*args, **kwargs):
+        raise exception
+
+    monkeypatch.setattr(analyst, "execute_query_result", raise_error)
+
+    response = analyst.execute_query_response(None, "SELECT 1")
+
+    assert response["status"] == "error"
+    assert response["data"] is None
+    assert response["error"]["code"] == expected_code
+    assert response["error"]["message"]
+    assert "Traceback" not in response["error"]["message"]
+import math
+
+import pytest
+
+from src.agents.sql_analyst import collect_with_timeout
+
+
+@pytest.mark.parametrize(
+    "timeout",
+    [0, -1, float("inf"), float("-inf"), float("nan"), True, "60"]
+)
+def test_invalid_timeout_values_are_rejected(timeout):
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        collect_with_timeout(None, None, 10, timeout)
+
+--- G:\CommerceIQ\tests\test_sql_analyst_spark.py ---
+import pytest
+
+from src.agents.sql_analyst import (
+    create_spark_session,
+    execute_query_result,
+)
+
+
+@pytest.fixture(scope="module")
+def spark():
+    session = create_spark_session()
+    yield session
+    session.stop()
+
+
+def test_real_business_kpi_query(spark):
+    """SQL Analyst should query the actual CommerceIQ KPI dataset."""
+
+    result = execute_query_result(
+        spark,
+        "SELECT * FROM overall_business_kpis"
+    )
+
+    assert result["returned_rows"] == 1
+    assert "total_revenue" in result["columns"]
+    assert "total_orders" in result["columns"]
+    assert result["truncated"] is False
+
+    print("Actual CommerceIQ KPI query: PASSED")
+
+
+def test_query_result_limit_and_truncation(spark):
+    """SQL Analyst should limit returned rows and detect truncation."""
+
+    result = execute_query_result(
+        spark,
+        "SELECT explode(sequence(1, 5)) AS number",
+        max_rows=2
+    )
+
+    assert result["returned_rows"] == 2
+    assert result["max_rows"] == 2
+    assert result["truncated"] is True
+    assert [row["number"] for row in result["rows"]] == [1, 2]
+
+    print("Result limiting and truncation: PASSED")
+
+
+def test_synthetic_dataset_provenance(spark):
+    """Synthetic-augmented data must retain its provenance label."""
+
+    result = execute_query_result(
+        spark,
+        "SELECT * FROM market_basket_synthetic LIMIT 1"
+    )
+
+    assert len(result["datasets"]) == 1
+    assert result["datasets"][0]["dataset"] == "market_basket_synthetic"
+    assert result["datasets"][0]["provenance"] == "synthetic_augmented"
+    assert "Not independent real-world evidence" in result["datasets"][0]["description"]
+
+    print("Synthetic dataset provenance: PASSED")
+
+========== AVAILABLE PACKAGES ==========
+pyspark: INSTALLED
+langgraph: INSTALLED
+langchain_core: INSTALLED
+streamlit: NOT INSTALLED
+pandas: INSTALLED
+sklearn: INSTALLED
+sqlglot: INSTALLED
+joblib: INSTALLED
+
+========== REVIEW ANALYTICS SUMMARY ==========
+{
+    "project": "CommerceIQ",
+    "analysis": "Olist Customer Review Sentiment Analytics",
+    "model": "TF-IDF + Logistic Regression - Baseline V1",
+    "prediction_basis": "Model predictions on all written reviews; not independent evaluation",
+    "total_original_reviews": 99224,
+    "written_reviews_analyzed": 42687,
+    "missing_review_dates": 0,
+    "date_start": "2016-10-02",
+    "date_end": "2018-08-31",
+    "overall_sentiment": {
+        "positive": {
+            "count": 25018,
+            "percentage": 58.61
+        },
+        "neutral": {
+            "count": 6292,
+            "percentage": 14.74
+        },
+        "negative": {
+            "count": 11377,
+            "percentage": 26.65
+        }
+    },
+    "sentiment_by_rating": [
+        {
+            "review_score": 1,
+            "negative": 8244,
+            "neutral": 459,
+            "positive": 126
+        },
+        {
+            "review_score": 2,
+            "negative": 1724,
+            "neutral": 349,
+            "positive": 92
+        },
+        {
+            "review_score": 3,
+            "negative": 430,
+            "neutral": 2780,
+            "positive": 433
+        },
+        {
+            "review_score": 4,
+            "negative": 533,
+            "neutral": 1490,
+            "positive": 4251
+        },
+        {
+            "review_score": 5,
+            "negative": 446,
+            "neutral": 1214,
+            "positive": 20116
+        }
+    ],
+    "monthly_sentiment": [
+        {
+            "month": "2016-10",
+            "negative": 32,
+            "neutral": 16,
+            "positive": 76
+        },
+        {
+            "month": "2016-11",
+            "negative": 33,
+            "neutral": 14,
+            "positive": 32
+        },
+        {
+            "month": "2016-12",
+            "negative": 27,
+            "neutral": 1,
+            "positive": 7
+        },
+        {
+            "month": "2017-01",
+            "negative": 17,
+            "neutral": 21,
+            "positive": 82
+        },
+        {
+            "month": "2017-02",
+            "negative": 107,
+            "neutral": 100,
+            "positive": 385
+        },
+        {
+            "month": "2017-03",
+            "negative": 296,
+            "neutral": 147,
+            "positive": 654
+        },
+        {
+            "month": "2017-04",
+            "negative": 247,
+            "neutral": 131,
+            "positive": 516
+        },
+        {
+            "month": "2017-05",
+            "negative": 372,
+            "neutral": 242,
+            "positive": 922
+        },
+        {
+            "month": "2017-06",
+            "negative": 361,
+            "neutral": 218,
+            "positive": 849
+        },
+        {
+            "month": "2017-07",
+            "negative": 305,
+            "neutral": 225,
+            "positive": 974
+        },
+        {
+            "month": "2017-08",
+            "negative": 405,
+            "neutral": 269,
+            "positive": 1207
+        },
+        {
+            "month": "2017-09",
+            "negative": 409,
+            "neutral": 239,
+            "positive": 1068
+        },
+        {
+            "month": "2017-10",
+            "negative": 428,
+            "neutral": 256,
+            "positive": 1150
+        },
+        {
+            "month": "2017-11",
+            "negative": 500,
+            "neutral": 291,
+            "positive": 1160
+        },
+        {
+            "month": "2017-12",
+            "negative": 1119,
+            "neutral": 486,
+            "positive": 1651
+        },
+        {
+            "month": "2018-01",
+            "negative": 730,
+            "neutral": 436,
+            "positive": 1397
+        },
+        {
+            "month": "2018-02",
+            "negative": 774,
+            "neutral": 433,
+            "positive": 1356
+        },
+        {
+            "month": "2018-03",
+            "negative": 1347,
+            "neutral": 548,
+            "positive": 1491
+        },
+        {
+            "month": "2018-04",
+            "negative": 1043,
+            "neutral": 473,
+            "positive": 1615
+        },
+        {
+            "month": "2018-05",
+            "negative": 745,
+            "neutral": 444,
+            "positive": 2208
+        },
+        {
+            "month": "2018-06",
+            "negative": 663,
+            "neutral": 461,
+            "positive": 1943
+        },
+        {
+            "month": "2018-07",
+            "negative": 502,
+            "neutral": 295,
+            "positive": 1717
+        },
+        {
+            "month": "2018-08",
+            "negative": 915,
+            "neutral": 546,
+            "positive": 2558
+        }
+    ],
+    "top_negative_terms": [
+        {
+            "term": "não",
+            "count": 8541
+        },
+        {
+            "term": "recebi",
+            "count": 3753
+        },
+        {
+            "term": "comprei",
+            "count": 2085
+        },
+        {
+            "term": "veio",
+            "count": 1638
+        },
+        {
+            "term": "entrega",
+            "count": 1637
+        },
+        {
+            "term": "ainda",
+            "count": 1567
+        },
+        {
+            "term": "entregue",
+            "count": 1485
+        },
+        {
+            "term": "chegou",
+            "count": 1304
+        },
+        {
+            "term": "até",
+            "count": 1285
+        },
+        {
+            "term": "nao",
+            "count": 1128
+        },
+        {
+            "term": "estou",
+            "count": 1085
+        },
+        {
+            "term": "mas",
+            "count": 1004
+        },
+        {
+            "term": "pedido",
+            "count": 945
+        },
+        {
+            "term": "prazo",
+            "count": 892
+        },
+        {
+            "term": "dia",
+            "count": 845
+        },
+        {
+            "term": "agora",
+            "count": 748
+        },
+        {
+            "term": "como",
+            "count": 733
+        },
+        {
+            "term": "pois",
+            "count": 586
+        },
+        {
+            "term": "quero",
+            "count": 579
+        },
+        {
+            "term": "apenas",
+            "count": 569
+        }
+    ],
+    "limitations": [
+        "Predicted sentiment is based on a rating-supervised proxy model.",
+        "Predictions on training examples are not independent evaluation.",
+        "Frequent negative terms are descriptive, not verified causes of dissatisfaction.",
+        "Portuguese comments are retained in their original language."
+    ]
+}
+
+========== REPORT FILE INVENTORY ==========
+
+Name                                   Length
+----                                   ------
+churn_model_metrics.json                 1547
+churn_model_metrics_v2.json              1718
+data_quality_report.txt                  1735
+kafka_spark_streaming_report.txt         2004
+olist_profile_report.txt                  836
+review_analytics_report.txt              2337
+review_analytics_summary.json            6835
+review_sentiment_by_rating.csv            122
+review_sentiment_full_predictions.csv 7255011
+review_sentiment_metrics.json            2328
+review_sentiment_monthly.csv              525
+review_sentiment_report.txt              2142
+review_sentiment_test_predictions.csv  776724
+
+
+
+
+========== ROOT PROJECT DOCUMENTATION ==========

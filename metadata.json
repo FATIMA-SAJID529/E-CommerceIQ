@@ -1,0 +1,6 @@
+{
+  "name": "CommerceIQ Real-Time BI & Power BI Hub",
+  "description": "Real-time e-commerce analytics dashboard with Power BI integration, live database ingestion, historical Olist analytics, and six specialized AI agents.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,287 @@
+{
+  "entities": {
+    "OrderRecord": {
+      "title": "OrderRecord",
+      "description": "Real-time e-commerce order ingested into CommerceIQ for live BI analytics.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the authenticated user owning this workspace record.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderCode": {
+          "type": "string",
+          "description": "Human-readable order code (e.g. ORD-2026-001).",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "description": "Customer display label for analytics drilldown.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "customerState": {
+          "type": "string",
+          "description": "Two-letter Brazilian state code.",
+          "enum": ["SP", "RJ", "MG", "RS", "PR", "SC", "BA", "DF", "ES", "GO", "PE", "CE"]
+        },
+        "category": {
+          "type": "string",
+          "description": "Product category aligned with Olist taxonomy.",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "status": {
+          "type": "string",
+          "description": "Order lifecycle status.",
+          "enum": ["processing", "invoiced", "shipped", "delivered", "canceled", "unavailable"]
+        },
+        "itemValue": {
+          "type": "number",
+          "description": "Order item subtotal in BRL."
+        },
+        "freightValue": {
+          "type": "number",
+          "description": "Shipping freight charge in BRL."
+        },
+        "orderMonth": {
+          "type": "string",
+          "description": "Reporting month in YYYY-MM format.",
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "maxLength": 7
+        },
+        "source": {
+          "type": "string",
+          "description": "Data provenance source tag.",
+          "enum": ["live", "kafka_sim", "seed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when order was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when order was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderCode",
+        "customerName",
+        "customerState",
+        "category",
+        "status",
+        "itemValue",
+        "freightValue",
+        "orderMonth",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReviewRecord": {
+      "title": "ReviewRecord",
+      "description": "Real-time customer review and sentiment classification record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the authenticated user owning this workspace record.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orderCode": {
+          "type": "string",
+          "description": "Associated order code reference.",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reviewScore": {
+          "type": "integer",
+          "description": "Customer star rating between 1 and 5."
+        },
+        "reviewText": {
+          "type": "string",
+          "description": "Written customer review message.",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "predictedSentiment": {
+          "type": "string",
+          "description": "Predicted sentiment polarity.",
+          "enum": ["positive", "neutral", "negative"]
+        },
+        "reviewMonth": {
+          "type": "string",
+          "description": "Reporting month in YYYY-MM format.",
+          "pattern": "^[0-9]{4}-[0-9]{2}$",
+          "maxLength": 7
+        },
+        "source": {
+          "type": "string",
+          "description": "Data provenance source tag.",
+          "enum": ["live", "seed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when review was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when review was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "orderCode",
+        "reviewScore",
+        "reviewText",
+        "predictedSentiment",
+        "reviewMonth",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AgentLog": {
+      "title": "AgentLog",
+      "description": "Audit log for CommerceIQ six-agent AI Business Assistant runs.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the authenticated user owning this log entry.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "question": {
+          "type": "string",
+          "description": "Business question submitted to the router.",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "description": "Workflow execution status.",
+          "enum": ["routed", "completed", "needs_clarification", "error"]
+        },
+        "specialists": {
+          "type": "array",
+          "description": "Specialist agents activated (max 6)."
+        },
+        "pipeline": {
+          "type": "array",
+          "description": "Ordered pipeline stages executed (max 6)."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Total workflow duration in milliseconds."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Compact execution summary.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when execution finished."
+        }
+      },
+      "required": [
+        "ownerId",
+        "question",
+        "status",
+        "specialists",
+        "pipeline",
+        "durationMs",
+        "summary",
+        "createdAt"
+      ]
+    },
+    "SystemMeta": {
+      "title": "SystemMeta",
+      "description": "Per-user workspace metadata and one-time seed sentinel.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the workspace owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Whether initial sample live records were seeded."
+        },
+        "powerBiUrl": {
+          "type": "string",
+          "description": "Configured Power BI feed base URL.",
+          "maxLength": 240
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last metadata update."
+        }
+      },
+      "required": ["ownerId", "seeded", "powerBiUrl", "updatedAt"]
+    },
+    "HistoricalSnapshot": {
+      "title": "HistoricalSnapshot",
+      "description": "Persisted non-PII aggregate historical Olist table exported from Parquet CSV/JSON so uploads only need to happen once.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the admin who saved the snapshot.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "payloadJson": {
+          "type": "string",
+          "description": "Serialized JSON payload of the aggregate analytics table (no PII).",
+          "minLength": 2,
+          "maxLength": 750000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the snapshot was saved."
+        }
+      },
+      "required": ["ownerId", "payloadJson", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/orders/{orderId}": {
+      "schema": { "$ref": "OrderRecord" },
+      "description": "Real-time ingested orders synced live to dashboard KPIs and charts."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "ReviewRecord" },
+      "description": "Real-time customer reviews synced live to sentiment analytics."
+    },
+    "/agentLogs/{logId}": {
+      "schema": { "$ref": "AgentLog" },
+      "description": "Execution history for the six-agent CommerceIQ workflow."
+    },
+    "/systemMeta/{metaId}": {
+      "schema": { "$ref": "SystemMeta" },
+      "description": "Per-user workspace seeding flag and Power BI feed settings."
+    },
+    "/historicalSnapshots/{snapshotId}": {
+      "schema": { "$ref": "HistoricalSnapshot" },
+      "description": "Persistent non-PII historical Olist aggregate tables synced across all browsers and devices."
+    }
+  }
+}

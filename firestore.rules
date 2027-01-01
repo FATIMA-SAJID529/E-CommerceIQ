@@ -1,0 +1,312 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Reusable Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isSignedIn() && request.auth.uid == ownerId;
+    }
+
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'fatimasajid11.ai@gmail.com';
+    }
+
+    function isValidMonth(val) {
+      return val is string && val.size() == 7 && val.matches('^[0-9]{4}-[0-9]{2}$');
+    }
+
+    function isValidState(val) {
+      return val is string && val.size() == 2 && val in ['SP', 'RJ', 'MG', 'RS', 'PR', 'SC', 'BA', 'DF', 'ES', 'GO', 'PE', 'CE'];
+    }
+
+    function isValidOrderStatus(val) {
+      return val is string && val in ['processing', 'invoiced', 'shipped', 'delivered', 'canceled', 'unavailable'];
+    }
+
+    function isValidSentiment(val) {
+      return val is string && val in ['positive', 'neutral', 'negative'];
+    }
+
+    // ---- Validation Blueprints (Anti-Update-Gap) ----
+    function isValidOrder(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.orderCode is string
+        && data.orderCode.size() >= 3
+        && data.orderCode.size() <= 40
+        && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.customerName is string
+        && data.customerName.size() >= 1
+        && data.customerName.size() <= 80
+        && isValidState(data.customerState)
+        && data.category is string
+        && data.category.size() >= 2
+        && data.category.size() <= 60
+        && isValidOrderStatus(data.status)
+        && data.itemValue is number
+        && data.itemValue >= 0
+        && data.itemValue <= 500000
+        && data.freightValue is number
+        && data.freightValue >= 0
+        && data.freightValue <= 50000
+        && isValidMonth(data.orderMonth)
+        && data.source is string
+        && data.source in ['live', 'kafka_sim', 'seed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.orderCode is string
+        && data.orderCode.size() >= 3
+        && data.orderCode.size() <= 40
+        && data.orderCode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.reviewScore is int
+        && data.reviewScore >= 1
+        && data.reviewScore <= 5
+        && data.reviewText is string
+        && data.reviewText.size() >= 1
+        && data.reviewText.size() <= 500
+        && isValidSentiment(data.predictedSentiment)
+        && isValidMonth(data.reviewMonth)
+        && data.source is string
+        && data.source in ['live', 'seed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAgentLog(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.question is string
+        && data.question.size() >= 1
+        && data.question.size() <= 400
+        && data.status is string
+        && data.status in ['routed', 'completed', 'needs_clarification', 'error']
+        && data.specialists is list
+        && data.specialists.size() <= 6
+        && (data.specialists.size() == 0 || (data.specialists[0] is string && data.specialists[0].size() <= 40))
+        && data.pipeline is list
+        && data.pipeline.size() <= 6
+        && (data.pipeline.size() == 0 || (data.pipeline[0] is string && data.pipeline[0].size() <= 40))
+        && data.durationMs is int
+        && data.durationMs >= 0
+        && data.durationMs <= 300000
+        && data.summary is string
+        && data.summary.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSystemMeta(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.seeded is bool
+        && data.powerBiUrl is string
+        && data.powerBiUrl.size() <= 240
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSnapshotId(id) {
+      return id is string && id in [
+        'kpis', 'statusAnalysis', 'monthlyRevenue', 'categorySales',
+        'regionalSales', 'segments', 'retentionRows', 'kmeansTuning',
+        'rfmSample', 'reviewModelMetricsRaw', 'reviewModelMetrics', 'meta'
+      ];
+    }
+
+    function isValidHistoricalSnapshot(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.payloadJson is string
+        && data.payloadJson.size() >= 2
+        && data.payloadJson.size() <= 750000
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- /orders/{orderId} ----
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(orderId)
+        && incoming().keys().hasAll([
+          'ownerId', 'orderCode', 'customerName', 'customerState', 'category',
+          'status', 'itemValue', 'freightValue', 'orderMonth', 'source',
+          'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'orderCode', 'customerName', 'customerState', 'category',
+          'status', 'itemValue', 'freightValue', 'orderMonth', 'source',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidOrder(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(existing().ownerId)
+            && existing().status != 'canceled'
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'customerName', 'customerState', 'category', 'status',
+                'itemValue', 'freightValue', 'orderMonth', 'updatedAt'
+              ])
+            )
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(orderId)
+        && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // ---- /reviews/{reviewId} ----
+    match /reviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(reviewId)
+        && incoming().keys().hasAll([
+          'ownerId', 'orderCode', 'reviewScore', 'reviewText',
+          'predictedSentiment', 'reviewMonth', 'source', 'createdAt', 'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'orderCode', 'reviewScore', 'reviewText',
+          'predictedSentiment', 'reviewMonth', 'source', 'createdAt', 'updatedAt'
+        ])
+        && isValidReview(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(reviewId)
+        && isValidReview(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(existing().ownerId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'reviewScore', 'reviewText', 'predictedSentiment', 'reviewMonth', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified()
+        && isValidId(reviewId)
+        && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // ---- /agentLogs/{logId} ----
+    match /agentLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (isOwner(existing().ownerId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && incoming().keys().hasAll([
+          'ownerId', 'question', 'status', 'specialists',
+          'pipeline', 'durationMs', 'summary', 'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'ownerId', 'question', 'status', 'specialists',
+          'pipeline', 'durationMs', 'summary', 'createdAt'
+        ])
+        && isValidAgentLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerified()
+        && isValidId(logId)
+        && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // ---- /systemMeta/{metaId} ----
+    match /systemMeta/{metaId} {
+      allow get: if isSignedIn() && isValidId(metaId) && (metaId == request.auth.uid || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(metaId)
+        && metaId == request.auth.uid
+        && incoming().keys().hasAll(['ownerId', 'seeded', 'powerBiUrl', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'seeded', 'powerBiUrl', 'updatedAt'])
+        && isValidSystemMeta(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(metaId)
+        && metaId == request.auth.uid
+        && isValidSystemMeta(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['seeded', 'powerBiUrl', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(metaId);
+    }
+
+    // ---- /historicalSnapshots/{snapshotId} (non-PII aggregate Olist tables) ----
+    match /historicalSnapshots/{snapshotId} {
+      allow get: if isValidSnapshotId(snapshotId);
+      allow list: if true;
+
+      allow create: if isAdmin()
+        && isValidSnapshotId(snapshotId)
+        && incoming().keys().hasAll(['ownerId', 'payloadJson', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'payloadJson', 'updatedAt'])
+        && isValidHistoricalSnapshot(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidSnapshotId(snapshotId)
+        && isValidHistoricalSnapshot(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['payloadJson', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidSnapshotId(snapshotId);
+    }
+  }
+}

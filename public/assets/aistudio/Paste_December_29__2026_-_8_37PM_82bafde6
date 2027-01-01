@@ -1,0 +1,2415 @@
+import sys
+import json
+import socket
+import time
+from html import escape
+from pathlib import Path
+
+import pandas as pd
+import altair as alt
+import streamlit as st
+import pyarrow.dataset as ds
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+REGISTRY_PATH = ROOT / "config/agents/dataset_registry.json"
+REPORTS = ROOT / "reports"
+
+st.set_page_config(
+    page_title="CommerceIQ · Executive BI",
+    page_icon="◆",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# =====================================================================
+# Signature Design System — Precision Light Canvas + Midnight Sidebar
+# Inspired by Stripe Sigma, Linear, Snowflake & editorial BI print craft
+# =====================================================================
+TONES = {
+    "navy": "#0A1329",
+    "cobalt": "#1E5BF0",
+    "sky": "#0284C7",
+    "indigo": "#4338CA",
+    "teal": "#0D9488",
+    "green": "#059669",
+    "amber": "#D97706",
+    "rose": "#DC2626",
+    "slate": "#475569",
+}
+
+# Cohesive architectural palette (never neon, never clown-rainbow)
+PALETTE = [
+    "#1E5BF0",  # Electric Cobalt
+    "#0A1329",  # Midnight Navy
+    "#0D9488",  # Emerald Teal
+    "#0284C7",  # Precision Cerulean
+    "#4338CA",  # Royal Indigo
+    "#64748B",  # Architectural Slate
+    "#D97706",  # Warm Ochre
+    "#DC2626",  # Signal Crimson
+    "#3B82F6",  # Soft Azure
+    "#334155",  # Charcoal Slate
+]
+
+# Cohesive blue-slate-teal sequence for proportional treemap
+TREEMAP_PALETTE = [
+    "#0A193A",
+    "#1E4ED8",
+    "#1D6CE0",
+    "#0D9488",
+    "#2563EB",
+    "#0369A1",
+    "#3730A3",
+    "#0F766E",
+    "#3B82F6",
+    "#1E293B",
+    "#0284C7",
+    "#4F46E5",
+    "#14B8A6",
+    "#475569",
+    "#60A5FA",
+    "#64748B",
+]
+
+SENTIMENT_COLORS = {
+    "positive": "#0D9488",
+    "neutral": "#D97706",
+    "negative": "#DC2626",
+}
+
+STATUS_COLORS = {
+    "delivered": "#0A193A",
+    "shipped": "#1E5BF0",
+    "processing": "#0284C7",
+    "invoiced": "#4338CA",
+    "approved": "#0D9488",
+    "created": "#94A3B8",
+    "canceled": "#DC2626",
+    "unavailable": "#D97706",
+}
+
+RATING_COLORS = {
+    "1": "#DC2626",
+    "2": "#EA580C",
+    "3": "#D97706",
+    "4": "#0284C7",
+    "5": "#0D9488",
+}
+
+PROVENANCE_COLORS = {
+    "olist_derived": "#0D9488",
+    "model_output_from_olist": "#1E5BF0",
+    "model_evaluation_from_olist": "#4338CA",
+    "mixed_real_and_synthetic": "#D97706",
+    "synthetic_augmented": "#EA580C",
+    "synthetic": "#94A3B8",
+}
+
+PAGE_LAYERS = {
+    "Executive Overview": "Business Intelligence",
+    "Sales & Operations": "Business Intelligence",
+    "Customer Intelligence": "Business Intelligence",
+    "Review Intelligence": "Business Intelligence",
+    "AI Business Assistant": "AI Intelligence",
+    "Agent Control Room": "AI Intelligence",
+    "System & Data": "Infrastructure",
+}
+
+NAV_ITEMS = list(PAGE_LAYERS.keys())
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
+:root {
+  --bg: #F4F6FA;
+  --surface: #FFFFFF;
+  --surface-tint: #F8FAFD;
+  --line: #E2E8F0;
+  --line-strong: #CBD5E1;
+  --ink: #0A1329;
+  --ink-2: #334155;
+  --ink-3: #64748B;
+  --cobalt: #1E5BF0;
+  --cobalt-soft: #EFF4FF;
+  --teal: #0D9488;
+  --good: #059669;
+  --good-bg: #ECFDF5;
+  --warn: #B45309;
+  --warn-bg: #FFFBEB;
+  --bad: #B91C1C;
+  --bad-bg: #FEF2F2;
+  --display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --body: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+html, body, [class*="css"] {
+  font-family: var(--body);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- Canvas ---------- */
+.stApp {
+  background: var(--bg);
+  color: var(--ink);
+}
+[data-testid="stHeader"] {
+  background: transparent;
+}
+#MainMenu, footer {
+  visibility: hidden;
+}
+.block-container {
+  padding-top: 1.5rem;
+  padding-bottom: 3.5rem;
+  max-width: 1460px;
+}
+
+h1, h2, h3, h4, h5 {
+  font-family: var(--display);
+  color: var(--ink);
+  letter-spacing: -0.025em;
+}
+h3 {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 0.8rem 0 0.5rem 0;
+}
+p, label, li, .stMarkdown {
+  color: var(--ink-2);
+}
+hr {
+  border-color: var(--line);
+  margin: 1.4rem 0;
+}
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 99px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- Architectural Midnight Sidebar ---------- */
+[data-testid="stSidebar"] {
+  background: #0A1329;
+  border-right: 1px solid #162244;
+}
+[data-testid="stSidebar"] > div:first-child {
+  padding-top: 1.35rem;
+}
+[data-testid="stSidebar"] hr {
+  border-color: rgba(148, 163, 184, 0.14);
+  margin: 1rem 0;
+}
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] small,
+[data-testid="stSidebar"] .stCaption {
+  color: #94A3B8;
+}
+.brand-wrap {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 4px 6px 4px;
+}
+.brand-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #1E5BF0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.12) inset, 0 6px 18px rgba(30,91,240,0.35);
+  flex-shrink: 0;
+}
+.brand-title {
+  font-family: var(--display);
+  font-size: 16.5px;
+  font-weight: 700;
+  color: #F8FAFC;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.brand-sub {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #60A5FA;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-top: 2px;
+}
+.nav-cap {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #64748B;
+  margin: 4px 0 8px 10px;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] {
+  gap: 3px;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label {
+  width: 100%;
+  margin: 0;
+  padding: 8.5px 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+  cursor: pointer;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label > div:first-child {
+  display: none;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label p {
+  font-family: var(--body);
+  font-weight: 500;
+  font-size: 13.5px;
+  color: #CBD5E1;
+  margin: 0;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label:hover {
+  background: rgba(255, 255, 255, 0.055);
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label:hover p {
+  color: #FFFFFF;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) {
+  background: rgba(30, 91, 240, 0.18);
+  border-color: rgba(96, 165, 250, 0.35);
+  box-shadow: inset 3px 0 0 #3B82F6;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) p {
+  color: #FFFFFF;
+  font-weight: 600;
+}
+.side-card {
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 11.5px;
+  color: #94A3B8;
+  line-height: 1.6;
+}
+.side-card strong {
+  color: #E2E8F0;
+  font-weight: 600;
+}
+.side-meter {
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.18);
+  margin: 8px 0 6px 0;
+  overflow: hidden;
+}
+.side-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: #2DD4BF;
+}
+
+/* ---------- Editorial Page Header ---------- */
+.mast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.mast-eyebrow {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cobalt);
+  margin-bottom: 5px;
+}
+.mast-title {
+  font-family: var(--display);
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  line-height: 1.1;
+  margin: 0;
+}
+.mast-sub {
+  font-size: 13.5px;
+  color: var(--ink-3);
+  margin-top: 6px;
+  max-width: 720px;
+  line-height: 1.5;
+}
+.mast-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 7px 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.mast-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--teal);
+  display: inline-block;
+}
+
+/* ---------- Seamless Museum-Grade White Card Containers ---------- */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+  background: var(--surface);
+  border: 1px solid var(--line) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 1px 2px rgba(10, 19, 41, 0.03), 0 8px 24px -14px rgba(10, 19, 41, 0.08);
+  padding: 16px 18px 12px 18px;
+}
+div[data-testid="stVegaLiteChart"] {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #F1F5F9;
+}
+.card-title {
+  font-family: var(--display);
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+.card-sub {
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+.card-tag {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+  background: #F1F5F9;
+  padding: 3px 8px;
+  border-radius: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ---------- Precision KPI Cards ---------- */
+.kpi {
+  height: 100%;
+  min-height: 118px;
+  padding: 16px 18px 14px 18px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(10, 19, 41, 0.03), 0 8px 24px -16px rgba(10, 19, 41, 0.07);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.kpi:hover {
+  border-color: var(--line-strong);
+  transform: translateY(-1px);
+}
+.kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  line-height: 1.2;
+}
+.kpi-swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--k-color, var(--cobalt));
+  flex-shrink: 0;
+}
+.kpi-delta {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-delta.up { color: var(--good); background: var(--good-bg); }
+.kpi-delta.down { color: var(--bad); background: var(--bad-bg); }
+.kpi-delta.flat { color: var(--ink-3); background: #F1F5F9; }
+.kpi-value {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 27px;
+  line-height: 1.12;
+  color: var(--ink);
+  margin-top: 10px;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.kpi-sub {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  margin-top: 4px;
+}
+.spark {
+  display: block;
+  width: 100%;
+  height: 28px;
+  margin-top: 10px;
+}
+.kpi-track {
+  height: 4px;
+  border-radius: 99px;
+  background: #EDF2F7;
+  margin-top: 10px;
+  overflow: hidden;
+}
+.kpi-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--k-color, var(--cobalt));
+}
+
+/* ---------- Editorial Takeaway Strip ---------- */
+.takeaway-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(10, 19, 41, 0.03);
+  margin-top: 4px;
+}
+.tk-cell {
+  padding: 15px 18px;
+  border-right: 1px solid #F1F5F9;
+}
+.tk-cell:last-child { border-right: none; }
+.tk-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.tk-val {
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 4px 0 2px 0;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.tk-note {
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.4;
+}
+
+/* ---------- Proportional Treemap (inside clean white card) ---------- */
+.tm-grid {
+  position: relative;
+  width: 100%;
+  height: 300px;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #F1F5F9;
+}
+.tm-tile {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #FFFFFF;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #FFFFFF;
+  overflow: hidden;
+  transition: filter 0.14s ease;
+}
+.tm-tile:hover {
+  filter: brightness(1.14);
+  z-index: 4;
+}
+.tm-code {
+  font-family: var(--display);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+}
+.tm-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  opacity: 0.92;
+  white-space: nowrap;
+}
+.tm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.tm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+/* ---------- Notice banner (quiet editorial callout) ---------- */
+.quiet-note {
+  background: var(--warn-bg);
+  border: 1px solid #FDE68A;
+  border-radius: 10px;
+  padding: 11px 15px;
+  font-size: 12.5px;
+  color: #78350F;
+  line-height: 1.5;
+  margin-bottom: 14px;
+}
+.quiet-note strong {
+  color: #92400E;
+  font-weight: 700;
+}
+
+/* ---------- Six-Agent Architecture ---------- */
+.route-bar {
+  background: #0A1329;
+  color: #F8FAFC;
+  border-radius: 10px;
+  padding: 11px 16px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  margin: 4px 0 14px 0;
+}
+.route-arrow {
+  color: #60A5FA;
+  margin: 0 9px;
+}
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 12px;
+  margin: 6px 0 16px 0;
+}
+.agent-node {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 136px;
+}
+.agent-node.good { border-color: #A7F3D0; }
+.agent-node.warn { border-color: #FDE68A; }
+.agent-node.bad  { border-color: #FECACA; }
+.agent-node.mute { opacity: 0.68; background: var(--surface-tint); }
+.an-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.an-step {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.an-status {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.an-status.good { color: var(--good); }
+.an-status.warn { color: var(--warn); }
+.an-status.bad  { color: var(--bad); }
+.an-status.mute { color: var(--ink-3); }
+.an-name {
+  font-family: var(--display);
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-top: 8px;
+}
+.an-desc {
+  font-size: 12px;
+  color: var(--ink-3);
+  margin-top: 4px;
+  line-height: 1.45;
+}
+
+.pipe-guide {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px 18px;
+}
+.pipe-guide h4 {
+  font-size: 13.5px;
+  font-weight: 700;
+  margin: 0 0 10px 0;
+  color: var(--ink);
+}
+.pg-row {
+  display: grid;
+  grid-template-columns: 28px 1fr;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid #F1F5F9;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+.pg-row:first-of-type { border-top: none; padding-top: 0; }
+.pg-num {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cobalt);
+  padding-top: 2px;
+}
+.pg-row b { color: var(--ink); font-weight: 600; }
+
+/* ---------- Native Widgets Polish ---------- */
+.stButton > button, .stDownloadButton > button {
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 13px;
+  padding: 0.45rem 1rem;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  transition: all 0.14s ease;
+}
+.stButton > button:hover, .stDownloadButton > button:hover {
+  border-color: var(--ink);
+  background: #F8FAFC;
+  color: var(--ink);
+}
+.stButton > button[kind="primary"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #FFFFFF;
+}
+.stButton > button[kind="primary"]:hover {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+  color: #FFFFFF;
+}
+.stTextArea textarea, .stTextInput input {
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.stTextArea textarea:focus, .stTextInput input:focus {
+  border-color: var(--cobalt);
+  box-shadow: 0 0 0 2px rgba(30, 91, 240, 0.14);
+}
+[data-baseweb="select"] > div {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  border-radius: 9px;
+}
+span[data-baseweb="tag"] {
+  background: var(--cobalt-soft);
+  color: #1E3A8A;
+  border: 1px solid #BFDBFE;
+  border-radius: 6px;
+}
+[data-baseweb="slider"] div[role="slider"] {
+  background: var(--cobalt);
+}
+button[data-baseweb="tab"] {
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-3);
+  padding-bottom: 10px;
+}
+button[data-baseweb="tab"][aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 700;
+}
+[data-baseweb="tab-highlight"] {
+  background: var(--ink);
+  height: 2px;
+}
+[data-baseweb="tab-border"] {
+  background: var(--line);
+}
+[data-testid="stExpander"] {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+[data-testid="stDataFrame"] {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.foot {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  padding-top: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# =====================================================================
+# Data access (100% PRESERVED VERBATIM FROM ORIGINAL app.py)
+# =====================================================================
+@st.cache_data(show_spinner=False)
+def load_registry():
+    with open(REGISTRY_PATH, "r", encoding="utf-8-sig") as f:
+        return json.load(f)["datasets"]
+
+
+@st.cache_data(show_spinner="Loading verified CommerceIQ data...")
+def _read_dataset(name):
+    registry = load_registry()
+    if name not in registry:
+        return pd.DataFrame()
+    path = ROOT / registry[name]["path"]
+    if not path.exists():
+        raise FileNotFoundError(name)
+    return ds.dataset(str(path), format="parquet").to_table().to_pandas()
+
+
+def load_dataset(name):
+    try:
+        return _read_dataset(name)
+    except Exception as exc:
+        st.warning(f"Could not read dataset '{name}' ({type(exc).__name__}). Rerun to retry.")
+        return pd.DataFrame()
+
+
+@st.cache_data(show_spinner="Loading review intelligence...", ttl=600)
+def load_reviews():
+    path = REPORTS / "review_sentiment_full_predictions.csv"
+    if not path.exists():
+        return pd.DataFrame()
+    frame = pd.read_csv(path, low_memory=False)
+    if "review_creation_date" in frame:
+        frame["review_creation_date"] = pd.to_datetime(
+            frame["review_creation_date"], errors="coerce"
+        )
+    return frame
+
+
+@st.cache_data(show_spinner=False)
+def load_json_report(filename):
+    path = REPORTS / filename
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return {}
+
+
+def clean_revenue(frame, column="revenue"):
+    """Strip currency symbols/commas so revenue is always numeric."""
+    if not frame.empty and column in frame.columns:
+        frame[column] = pd.to_numeric(
+            frame[column].astype(str)
+                .str.replace(",", "", regex=False)
+                .str.replace("$", "", regex=False),
+            errors="coerce",
+        ).fillna(0)
+    return frame
+
+
+def money(value):
+    try:
+        return f"{float(value):,.2f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def number(value):
+    try:
+        return f"{float(value):,.0f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+def compact(value):
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    for limit, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if abs(v) >= limit:
+            return f"{v / limit:,.1f}{suffix}"
+    return f"{v:,.0f}"
+
+
+def port_status(host, port):
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def download_csv(frame, filename, label="Download CSV"):
+    if frame is not None and not frame.empty:
+        st.download_button(
+            label,
+            frame.to_csv(index=False).encode("utf-8-sig"),
+            file_name=filename,
+            mime="text/csv",
+        )
+    else:
+        st.caption("No data available to export.")
+
+
+def status_tone(status):
+    s = str(status).strip().lower()
+    if any(k in s for k in ("error", "fail", "reject", "invalid", "block")):
+        return "bad"
+    if any(k in s for k in ("skip", "not returned", "not_returned", "unknown", "none")):
+        return "mute"
+    good = {
+        "success", "succeeded", "successful", "ok", "pass", "passed", "complete",
+        "completed", "valid", "validated", "approved", "ready", "routed", "generated",
+    }
+    return "good" if s in good else "warn"
+
+
+# =====================================================================
+# Signature UI Components
+# =====================================================================
+def render_page_header(page_name, subtitle, badge_text="Olist Lakehouse · Local"):
+    layer = PAGE_LAYERS.get(page_name, "CommerceIQ")
+    st.markdown(
+        '<div class="mast">'
+        '<div>'
+        f'<div class="mast-eyebrow">{escape(layer)}</div>'
+        f'<h1 class="mast-title">{escape(page_name)}</h1>'
+        f'<div class="mast-sub">{escape(subtitle)}</div>'
+        '</div>'
+        f'<div class="mast-meta"><span class="mast-dot"></span>{escape(badge_text)}</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def card_header(title, subtitle="", tag=""):
+    sub = f'<div class="card-sub">{escape(subtitle)}</div>' if subtitle else ""
+    tg = f'<span class="card-tag">{escape(tag)}</span>' if tag else ""
+    st.markdown(
+        '<div class="card-head">'
+        f'<div><div class="card-title">{escape(title)}</div>{sub}</div>'
+        f'{tg}'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def spark_svg(values, color):
+    vals = []
+    for v in values:
+        try:
+            if pd.notna(v):
+                vals.append(float(v))
+        except (TypeError, ValueError):
+            continue
+    if len(vals) < 2:
+        return ""
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    n = len(vals)
+    pts = [(i / (n - 1) * 100, 24 - ((v - lo) / span) * 19) for i, v in enumerate(vals)]
+    line = " ".join(f"{x:.2f},{y:.2f}" for x, y in pts)
+    uid = abs(hash((color, line))) % 10**8
+    return (
+        '<svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none">'
+        f'<defs><linearGradient id="sg{uid}" x1="0" y1="0" x2="0" y2="1">'
+        f'<stop offset="0" stop-color="{color}" stop-opacity="0.18"/>'
+        f'<stop offset="1" stop-color="{color}" stop-opacity="0"/></linearGradient></defs>'
+        f'<polygon points="0,28 {line} 100,28" fill="url(#sg{uid})"/>'
+        f'<polyline points="{line}" fill="none" stroke="{color}" stroke-width="1.8" '
+        'vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>'
+        "</svg>"
+    )
+
+
+def kpi_card(label, value, sub="", tone="cobalt", spark=None, delta=None, bar=None):
+    color = TONES.get(tone, TONES["cobalt"])
+    parts = [
+        f'<div class="kpi" style="--k-color:{color}">',
+        '<div class="kpi-top">',
+        f'<div class="kpi-label"><span class="kpi-swatch"></span>{escape(str(label))}</div>',
+    ]
+    if delta:
+        text, direction = delta
+        parts.append(f'<span class="kpi-delta {direction}">{escape(text)}</span>')
+    parts.append("</div>")
+    parts.append(f'<div class="kpi-value">{escape(str(value))}</div>')
+    if sub:
+        parts.append(f'<div class="kpi-sub">{escape(str(sub))}</div>')
+    if spark is not None:
+        parts.append(spark_svg(spark, color))
+    if bar is not None:
+        pct = max(0.0, min(1.0, float(bar))) * 100
+        parts.append(f'<div class="kpi-track"><span style="width:{pct:.1f}%"></span></div>')
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def kpi_row(items):
+    cols = st.columns(len(items))
+    for col, item in zip(cols, items):
+        with col:
+            st.markdown(kpi_card(**item), unsafe_allow_html=True)
+
+
+def takeaway_strip(items):
+    if not items:
+        return
+    cells = [
+        '<div class="tk-cell">'
+        f'<div class="tk-label">{escape(t)}</div>'
+        f'<div class="tk-val">{escape(str(v))}</div>'
+        f'<div class="tk-note">{escape(n)}</div>'
+        '</div>'
+        for t, v, n in items
+    ]
+    st.markdown(f'<div class="takeaway-strip">{"".join(cells)}</div>', unsafe_allow_html=True)
+
+
+def month_range_picker(monthly, key):
+    if monthly.empty or "order_month" not in monthly:
+        return monthly
+    months = sorted(monthly["order_month"].dropna().astype(str).unique().tolist())
+    if len(months) < 2:
+        return monthly
+    lo, hi = st.select_slider(
+        "Reporting period",
+        options=months,
+        value=(months[0], months[-1]),
+        key=key,
+    )
+    return monthly[(monthly["order_month"] >= lo) & (monthly["order_month"] <= hi)]
+
+
+def _scale_for(colors):
+    if colors:
+        return alt.Scale(domain=list(colors.keys()), range=list(colors.values()))
+    return alt.Scale(range=PALETTE)
+
+
+def _render_altair(plot, height, interactive=False):
+    axis_cfg = dict(
+        labelColor="#64748B",
+        titleColor="#475569",
+        gridColor="#E9EEF5",
+        gridDash=[3, 3],
+        domain=True,
+        domainColor="#E2E8F0",
+        tickColor="transparent",
+        labelFont="DM Sans",
+        labelFontSize=11,
+        titleFont="DM Sans",
+        titleFontSize=11,
+    )
+    obj = plot.properties(height=height)
+    if interactive:
+        obj = obj.interactive(bind_y=False)
+    final = (
+        obj.configure(background="transparent", font="DM Sans")
+        .configure_view(strokeWidth=0)
+        .configure_axis(**axis_cfg)
+        .configure_legend(
+            labelColor="#334155",
+            titleColor="#0A1329",
+            labelFont="DM Sans",
+            labelFontSize=11.5,
+            titleFont="Plus Jakarta Sans",
+            titleFontSize=11,
+        )
+    )
+    try:
+        st.altair_chart(final, use_container_width=True, theme=None)
+    except TypeError:
+        st.altair_chart(final, use_container_width=True)
+
+
+def chart_card(data, x, y, kind="bar", title="", subtitle="", tag="", height=300,
+               colors=None, color=None, y_format="~s", tip_format=",.2f",
+               x_sort="-y", show_labels=False, interactive=False):
+    """Self-contained white card wrapping an interactive Vega-Lite chart."""
+    with st.container(border=True):
+        if title:
+            card_header(title, subtitle, tag)
+        if data is None or data.empty or x not in data or y not in data:
+            st.info("No data available for this visualization.")
+            return
+
+        df = data.copy()
+        df[y] = pd.to_numeric(df[y], errors="coerce").fillna(0)
+
+        if kind == "donut":
+            total = float(df[y].sum())
+            df["_share"] = df[y] / total if total else 0.0
+            arcs = alt.Chart(df).mark_arc(
+                innerRadius=height * 0.27,
+                outerRadius=height * 0.41,
+                stroke="#FFFFFF",
+                strokeWidth=2.5,
+                cornerRadius=4,
+            ).encode(
+                theta=alt.Theta(f"{y}:Q"),
+                color=alt.Color(
+                    f"{x}:N",
+                    scale=_scale_for(colors),
+                    legend=alt.Legend(title=None, orient="right", symbolType="circle", symbolSize=100),
+                ),
+                tooltip=[
+                    alt.Tooltip(f"{x}:N", title="Segment"),
+                    alt.Tooltip(f"{y}:Q", format=",.0f", title="Value"),
+                    alt.Tooltip("_share:Q", format=".1%", title="Share"),
+                ],
+            )
+            center = pd.DataFrame([{"v": compact(total), "s": "TOTAL"}])
+            t1 = alt.Chart(center).mark_text(
+                fontSize=24, fontWeight=800, font="Plus Jakarta Sans", color="#0A1329", dy=-5
+            ).encode(text="v:N")
+            t2 = alt.Chart(center).mark_text(
+                fontSize=9.5, fontWeight=600, font="IBM Plex Mono", color="#64748B", dy=15
+            ).encode(text="s:N")
+            _render_altair(arcs + t1 + t2, height)
+            return
+
+        if kind == "lollipop":
+            base = alt.Chart(df).encode(
+                y=alt.Y(f"{x}:N", sort="-x", title=None, axis=alt.Axis(labelLimit=180, grid=False)),
+            )
+            stems = base.mark_rule(strokeWidth=2, color="#CBD5E1").encode(
+                x=alt.X(f"{y}:Q", title=None, axis=alt.Axis(format=y_format)),
+                x2=alt.value(0),
+            )
+            dots = base.mark_circle(size=96, color="#1E5BF0", stroke="#FFFFFF", strokeWidth=1.5).encode(
+                x=alt.X(f"{y}:Q"),
+                tooltip=[alt.Tooltip(f"{x}:N"), alt.Tooltip(f"{y}:Q", format=tip_format)],
+            )
+            labels = base.mark_text(
+                align="left", dx=8, fontSize=10.5, fontWeight=500,
+                font="IBM Plex Mono", color="#334155",
+            ).encode(
+                x=alt.X(f"{y}:Q"),
+                text=alt.Text(f"{y}:Q", format=y_format),
+            )
+            _render_altair(stems + dots + labels, height)
+            return
+
+        if kind == "hbar":
+            enc_color = (
+                alt.Color(f"{color}:N", scale=_scale_for(colors), legend=None)
+                if color and color in df.columns
+                else alt.Color(
+                    f"{y}:Q",
+                    scale=alt.Scale(range=["#93C5FD", "#1E5BF0", "#0A193A"]),
+                    legend=None,
+                )
+            )
+            bars = alt.Chart(df).mark_bar(
+                cornerRadiusTopRight=4, cornerRadiusBottomRight=4, height=alt.RelativeBandSize(0.64)
+            ).encode(
+                y=alt.Y(f"{x}:N", sort="-x", title=None, axis=alt.Axis(labelLimit=185, grid=False)),
+                x=alt.X(f"{y}:Q", title=None, axis=alt.Axis(format=y_format)),
+                color=enc_color,
+                tooltip=[alt.Tooltip(f"{x}:N"), alt.Tooltip(f"{y}:Q", format=tip_format)],
+            )
+            if show_labels:
+                lbl = alt.Chart(df).mark_text(
+                    align="left", dx=6, fontSize=10.5, fontWeight=500,
+                    font="IBM Plex Mono", color="#334155",
+                ).encode(
+                    y=alt.Y(f"{x}:N", sort="-x"),
+                    x=alt.X(f"{y}:Q"),
+                    text=alt.Text(f"{y}:Q", format=y_format),
+                )
+                _render_altair(bars + lbl, height)
+            else:
+                _render_altair(bars, height)
+            return
+
+        if kind == "line":
+            base = alt.Chart(df).encode(
+                x=alt.X(f"{x}:O", title=None, sort=None, axis=alt.Axis(labelAngle=-28, labelOverlap="parity", grid=False)),
+                y=alt.Y(f"{y}:Q", title=None, axis=alt.Axis(format=y_format)),
+            )
+            grad = alt.Gradient(
+                gradient="linear",
+                stops=[
+                    alt.GradientStop(color="rgba(30,91,240,0.20)", offset=0),
+                    alt.GradientStop(color="rgba(30,91,240,0.01)", offset=1),
+                ],
+                x1=1, x2=1, y1=0, y2=1,
+            )
+            area = base.mark_area(color=grad, interpolate="monotone")
+            line = base.mark_line(strokeWidth=2.4, color="#1E5BF0", interpolate="monotone")
+            try:
+                hover = alt.selection_point(fields=[x], nearest=True, on="mouseover", empty=False, clear="mouseout")
+                catcher = base.mark_point(opacity=0).encode(
+                    tooltip=[alt.Tooltip(f"{x}:O"), alt.Tooltip(f"{y}:Q", format=tip_format)]
+                ).add_params(hover)
+                rule = base.mark_rule(color="#94A3B8", strokeDash=[3, 3]).encode(
+                    opacity=alt.condition(hover, alt.value(0.8), alt.value(0))
+                )
+                dot = base.mark_circle(size=78, color="#0A1329", stroke="#FFFFFF", strokeWidth=2).encode(
+                    opacity=alt.condition(hover, alt.value(1), alt.value(0))
+                )
+                _render_altair(area + line + rule + catcher + dot, height, interactive=interactive)
+            except Exception:
+                _render_altair(area + line, height, interactive=interactive)
+            return
+
+        # Vertical bar — single peak highlight + optional mean rule
+        max_val = float(df[y].max()) if len(df) else 0
+        mean_val = float(df[y].mean()) if len(df) else 0
+        if colors:
+            df["_str_x"] = df[x].astype(str)
+            enc_color = alt.Color("_str_x:N", scale=_scale_for(colors), legend=None)
+        elif color and color in df.columns:
+            enc_color = alt.Color(f"{color}:N", scale=alt.Scale(range=PALETTE), legend=None)
+        else:
+            enc_color = alt.condition(
+                alt.datum[y] >= max_val,
+                alt.value("#0A1329"),
+                alt.value("#60A5FA"),
+            )
+        bars = alt.Chart(df).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
+            x=alt.X(f"{x}:O", title=None, sort=x_sort, axis=alt.Axis(labelAngle=-25, labelOverlap="parity", grid=False)),
+            y=alt.Y(f"{y}:Q", title=None, axis=alt.Axis(format=y_format)),
+            color=enc_color,
+            tooltip=[alt.Tooltip(f"{x}:O"), alt.Tooltip(f"{y}:Q", format=tip_format)],
+        )
+        if x_sort is None and len(df) >= 4 and mean_val > 0:
+            avg_rule = alt.Chart(pd.DataFrame({"avg": [mean_val]})).mark_rule(
+                color="#0D9488", strokeDash=[4, 4], strokeWidth=1.5
+            ).encode(y="avg:Q")
+            _render_altair(bars + avg_rule, height, interactive=interactive)
+        else:
+            _render_altair(bars, height, interactive=interactive)
+
+
+def combo_revenue_orders_card(monthly, title, subtitle="", tag="", height=310):
+    with st.container(border=True):
+        card_header(title, subtitle, tag)
+        if monthly is None or monthly.empty or "order_month" not in monthly or "monthly_revenue" not in monthly:
+            st.info("Monthly revenue data is unavailable.")
+            return
+        df = monthly.copy()
+        df["monthly_revenue"] = pd.to_numeric(df["monthly_revenue"], errors="coerce").fillna(0)
+        if "monthly_orders" not in df.columns:
+            base = alt.Chart(df).encode(
+                x=alt.X("order_month:O", title=None, sort=None, axis=alt.Axis(labelAngle=-28, labelOverlap="parity", grid=False)),
+                y=alt.Y("monthly_revenue:Q", title="Revenue", axis=alt.Axis(format="~s")),
+            )
+            _render_altair(base.mark_line(color="#1E5BF0", strokeWidth=2.4, interpolate="monotone"), height)
+            return
+        df["monthly_orders"] = pd.to_numeric(df["monthly_orders"], errors="coerce").fillna(0)
+        base = alt.Chart(df).encode(
+            x=alt.X("order_month:O", title=None, sort=None, axis=alt.Axis(labelAngle=-28, labelOverlap="parity", grid=False)),
+        )
+        bars = base.mark_bar(color="#DBEAFE", cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+            y=alt.Y("monthly_orders:Q", title="Orders", axis=alt.Axis(format="~s", grid=False, titleColor="#64748B")),
+            tooltip=[
+                alt.Tooltip("order_month:O", title="Month"),
+                alt.Tooltip("monthly_orders:Q", format=",.0f", title="Orders"),
+                alt.Tooltip("monthly_revenue:Q", format=",.2f", title="Revenue"),
+            ],
+        )
+        line = base.mark_line(color="#0A1329", strokeWidth=2.5, interpolate="monotone").encode(
+            y=alt.Y("monthly_revenue:Q", title="Revenue", axis=alt.Axis(format="~s", titleColor="#0A1329")),
+        )
+        dots = base.mark_circle(color="#1E5BF0", stroke="#FFFFFF", strokeWidth=1.6, size=50).encode(
+            y=alt.Y("monthly_revenue:Q"),
+            tooltip=[
+                alt.Tooltip("order_month:O", title="Month"),
+                alt.Tooltip("monthly_revenue:Q", format=",.2f", title="Revenue"),
+                alt.Tooltip("monthly_orders:Q", format=",.0f", title="Orders"),
+            ],
+        )
+        combo = alt.layer(bars, line + dots).resolve_scale(y="independent")
+        _render_altair(combo, height)
+
+
+def _slice_treemap(items, x, y, w, h, out):
+    if not items or w <= 0 or h <= 0:
+        return
+    if len(items) == 1:
+        out.append((items[0], x, y, w, h))
+        return
+    total = sum(it["val"] for it in items) or 1.0
+    acc = 0.0
+    split_idx = 1
+    for i, it in enumerate(items[:-1], start=1):
+        acc += it["val"]
+        if acc >= total * 0.5:
+            split_idx = i
+            break
+    first, second = items[:split_idx], items[split_idx:]
+    ratio = sum(it["val"] for it in first) / total
+    if w >= h:
+        w1 = w * ratio
+        _slice_treemap(first, x, y, w1, h, out)
+        _slice_treemap(second, x + w1, y, w - w1, h, out)
+    else:
+        h1 = h * ratio
+        _slice_treemap(first, x, y, w, h1, out)
+        _slice_treemap(second, x, y + h1, w, h - h1, out)
+
+
+def treemap_card(df, label_col, value_col, title, subtitle="", tag="", max_items=16):
+    with st.container(border=True):
+        card_header(title, subtitle, tag)
+        if df is None or df.empty or label_col not in df or value_col not in df:
+            st.info("Regional data unavailable.")
+            return
+        work = df[[label_col, value_col]].copy()
+        work[value_col] = pd.to_numeric(work[value_col], errors="coerce").fillna(0)
+        work = work[work[value_col] > 0].sort_values(value_col, ascending=False).head(max_items)
+        total = float(work[value_col].sum())
+        if total <= 0:
+            st.info("No positive values to display.")
+            return
+        items = [
+            {
+                "label": str(row[label_col]),
+                "val": float(row[value_col]),
+                "color": TREEMAP_PALETTE[idx % len(TREEMAP_PALETTE)],
+            }
+            for idx, row in enumerate(work.to_dict("records"))
+        ]
+        rects = []
+        _slice_treemap(items, 0.0, 0.0, 100.0, 100.0, rects)
+        tiles = []
+        for it, x, y, w, h in rects:
+            share = it["val"] / total * 100
+            tip = escape(f"{it['label']} · {money(it['val'])} ({share:.1f}% share)")
+            show_lbl = w >= 6.5 and h >= 12
+            show_val = w >= 12.5 and h >= 20
+            tiles.append(
+                f'<div class="tm-tile" title="{tip}" '
+                f'style="left:{x:.3f}%;top:{y:.3f}%;width:{w:.3f}%;height:{h:.3f}%;background:{it["color"]};">'
+                f'{"<div class=tm-code>" + escape(it["label"]) + "</div>" if show_lbl else ""}'
+                f'{"<div class=tm-meta>" + compact(it["val"]) + f" · {share:.1f}%</div>" if show_val else ""}'
+                '</div>'
+            )
+        legend = "".join(
+            f'<span><span class="tm-dot" style="background:{it["color"]}"></span>{escape(it["label"])}</span>'
+            for it in items[:10]
+        )
+        st.markdown(
+            f'<div class="tm-grid">{"".join(tiles)}</div><div class="tm-legend">{legend}</div>',
+            unsafe_allow_html=True,
+        )
+
+
+def heatmap_card(df, x_col, y_col, val_col, title, subtitle="", tag="", height=320):
+    with st.container(border=True):
+        card_header(title, subtitle, tag)
+        if df is None or df.empty or any(c not in df for c in (x_col, y_col, val_col)):
+            st.info("Heatmap data unavailable.")
+            return
+        work = df.copy()
+        work[val_col] = pd.to_numeric(work[val_col], errors="coerce").fillna(0)
+        rects = alt.Chart(work).mark_rect(cornerRadius=5, stroke="#FFFFFF", strokeWidth=2.5).encode(
+            x=alt.X(f"{x_col}:O", title=None, axis=alt.Axis(labelAngle=-22, grid=False)),
+            y=alt.Y(f"{y_col}:O", title=None, axis=alt.Axis(grid=False)),
+            color=alt.Color(
+                f"{val_col}:Q",
+                title="Count",
+                scale=alt.Scale(range=["#E0ECFF", "#3B82F6", "#0A1329"]),
+            ),
+            tooltip=[
+                alt.Tooltip(f"{y_col}:O"),
+                alt.Tooltip(f"{x_col}:O"),
+                alt.Tooltip(f"{val_col}:Q", format=",.0f"),
+            ],
+        )
+        labels = alt.Chart(work).mark_text(fontSize=11, fontWeight=600, font="IBM Plex Mono").encode(
+            x=alt.X(f"{x_col}:O"),
+            y=alt.Y(f"{y_col}:O"),
+            text=alt.Text(f"{val_col}:Q", format="~s"),
+            color=alt.condition(
+                alt.datum[val_col] > float(work[val_col].median()),
+                alt.value("#FFFFFF"),
+                alt.value("#0A1329"),
+            ),
+        )
+        _render_altair(rects + labels, height)
+
+
+# ---------- Session state (PRESERVED VERBATIM) ----------
+if "last_result" not in st.session_state:
+    st.session_state.last_result = None
+if "last_question" not in st.session_state:
+    st.session_state.last_question = ""
+if "last_run_seconds" not in st.session_state:
+    st.session_state.last_run_seconds = None
+
+
+# =====================================================================
+# Midnight Sidebar Navigation
+# =====================================================================
+with st.sidebar:
+    st.markdown(
+        '<div class="brand-wrap">'
+        '<div class="brand-icon">'
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none">'
+        '<path d="M4 17L10 11L14 15L20 7" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'
+        '<circle cx="20" cy="7" r="2" fill="#2DD4BF"/>'
+        '</svg>'
+        '</div>'
+        '<div><div class="brand-title">CommerceIQ</div>'
+        '<div class="brand-sub">Executive BI Suite</div></div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+    st.divider()
+    st.markdown('<div class="nav-cap">Workspace</div>', unsafe_allow_html=True)
+
+    page = st.radio(
+        "Navigation",
+        NAV_ITEMS,
+        label_visibility="collapsed",
+    )
+
+    st.divider()
+    try:
+        _reg = load_registry()
+        _ok = sum(1 for info in _reg.values() if (ROOT / info["path"]).exists())
+        _total = len(_reg)
+        _pct = int(round(_ok / _total * 100)) if _total else 0
+        _ds_text = f"{_ok} of {_total} datasets online"
+    except Exception:
+        _pct = 0
+        _ds_text = "Registry unavailable"
+
+    st.markdown(
+        '<div class="side-card">'
+        '<strong>Data Lakehouse</strong>'
+        f'<div class="side-meter"><span style="width:{_pct}%"></span></div>'
+        f'{escape(_ds_text)}<br>'
+        'Local Olist Parquet · No paid APIs'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<div style="height:10px"></div>'
+        '<div class="side-card">'
+        '<strong>Architecture</strong><br>'
+        'BI · Six-Agent AI · Hadoop / Spark / Kafka'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+    st.divider()
+    st.caption("Sentiment labels are rating-supervised model predictions, not ground truth.")
+
+
+# ---------- Shared datasets ----------
+kpis = load_dataset("overall_business_kpis")
+status_kpis = load_dataset("status_aware_kpis")
+
+
+# =====================================================================
+# 1. Executive Overview
+# =====================================================================
+if page == "Executive Overview":
+    render_page_header(
+        "Executive Overview",
+        "Revenue trajectory, order fulfillment health, category performance, and regional demand across verified Olist-derived analytics.",
+        "Verified Local Analytics",
+    )
+
+    monthly = load_dataset("monthly_revenue")
+    if not monthly.empty:
+        monthly["order_month"] = monthly["order_month"].astype(str)
+        monthly = monthly.sort_values("order_month").reset_index(drop=True)
+    categories = clean_revenue(load_dataset("category_sales"))
+    regional = clean_revenue(load_dataset("regional_sales"))
+    statuses = load_dataset("order_status_analysis")
+    review_summary = load_json_report("review_analytics_summary.json")
+
+    rev_spark = monthly["monthly_revenue"].tolist() if "monthly_revenue" in monthly else None
+    ord_spark = monthly["monthly_orders"].tolist() if "monthly_orders" in monthly else None
+
+    if not kpis.empty:
+        row = kpis.iloc[0]
+        dlv = status_kpis.iloc[0].get("delivered_orders") if not status_kpis.empty else None
+        tot_ord = float(row.get("total_orders") or 0) or 1.0
+        dlv_rate = (float(dlv) / tot_ord) if dlv is not None else None
+        pos_pct = (
+            review_summary.get("overall_sentiment", {}).get("positive", {}).get("percentage")
+            if isinstance(review_summary, dict) else None
+        )
+        delta_rev = None
+        if rev_spark and len(rev_spark) >= 2:
+            r_prev, r_cur = float(rev_spark[-2] or 0), float(rev_spark[-1] or 0)
+            if r_prev > 0:
+                pct = (r_cur - r_prev) / r_prev
+                delta_rev = (f"{pct:+.1%}", "up" if pct >= 0 else "down")
+
+        kpi_row([
+            dict(label="Total Revenue", value=compact(row.get("total_revenue")),
+                 sub=money(row.get("total_revenue")), tone="cobalt", spark=rev_spark, delta=delta_rev),
+            dict(label="Total Orders", value=compact(row.get("total_orders")),
+                 sub=f"{number(row.get('total_orders'))} recorded", tone="navy", spark=ord_spark),
+            dict(label="Avg Order Value", value=money(row.get("average_order_value")),
+                 sub="Per recorded order", tone="sky"),
+            dict(label="Total Freight", value=compact(row.get("total_freight")),
+                 sub="Shipping recorded", tone="amber"),
+            dict(label="Fulfillment Rate", value=(f"{dlv_rate:.1%}" if dlv_rate is not None else "—"),
+                 sub=(f"{number(dlv)} delivered" if dlv is not None else "Status KPI"),
+                 tone="teal", bar=dlv_rate),
+            dict(label="Positive Sentiment", value=(f"{pos_pct:.1f}%" if pos_pct is not None else "—"),
+                 sub="Baseline V1 proxy", tone="indigo", bar=(pos_pct / 100) if pos_pct is not None else None),
+        ])
+    else:
+        st.warning("Overall KPI dataset is unavailable.")
+
+    st.write("")
+    filtered_monthly = monthly
+    if not monthly.empty:
+        filtered_monthly = month_range_picker(monthly, "exec_period")
+
+    # Editorial row 1: Primary Dual-Axis Combo + Clean Center-Total Donut
+    r1_l, r1_r = st.columns([1.85, 1])
+    with r1_l:
+        combo_revenue_orders_card(
+            filtered_monthly,
+            title="Revenue & Order Momentum",
+            subtitle="Monthly recorded revenue (line) paired with order volume (bars)",
+            tag="Dual Axis",
+            height=315,
+        )
+    with r1_r:
+        chart_card(
+            statuses, "order_status", "total_orders", "donut",
+            title="Order Status Mix",
+            subtitle="Fulfillment breakdown with center total",
+            tag="Share",
+            height=315, colors=STATUS_COLORS,
+        )
+
+    st.write("")
+    # Editorial row 2: Category Lollipop | State Treemap
+    r2_l, r2_r = st.columns([1.05, 1.35])
+    with r2_l:
+        chart_card(
+            categories.nlargest(10, "revenue") if not categories.empty else categories,
+            "category", "revenue", "lollipop",
+            title="Top 10 Product Categories",
+            subtitle="Ranked by recorded revenue with direct value labels",
+            tag="Lollipop",
+            height=325, y_format="~s", tip_format=",.2f",
+        )
+    with r2_r:
+        treemap_card(
+            regional, "customer_state", "revenue",
+            title="Revenue by Customer State",
+            subtitle="Proportional treemap · hover any tile for exact share",
+            tag="Treemap",
+            max_items=16,
+        )
+
+    st.write("")
+    # Editorial row 3: Monthly Order Volume | Rating Distribution
+    r3_l, r3_r = st.columns([1.3, 1])
+    with r3_l:
+        chart_card(
+            filtered_monthly if (not filtered_monthly.empty and "monthly_orders" in filtered_monthly) else pd.DataFrame(),
+            "order_month", "monthly_orders", "bar",
+            title="Monthly Order Volume",
+            subtitle="Peak month in midnight navy · teal dashed rule marks mean",
+            tag="Orders",
+            height=290, x_sort=None, y_format="~s", tip_format=",.0f",
+        )
+    with r3_r:
+        rating_rows = review_summary.get("sentiment_by_rating", []) if isinstance(review_summary, dict) else []
+        if rating_rows:
+            rdf = pd.DataFrame(rating_rows)
+            rdf["total_reviews"] = rdf[["negative", "neutral", "positive"]].sum(axis=1)
+            chart_card(
+                rdf, "review_score", "total_reviews", "bar",
+                title="Written Review Score Distribution",
+                subtitle="42,687 written reviews across 1–5 stars",
+                tag="Ratings",
+                height=290, x_sort="ascending", colors=RATING_COLORS, tip_format=",.0f",
+            )
+        else:
+            with st.container(border=True):
+                card_header("Written Review Score Distribution", "review_analytics_summary.json", "Ratings")
+                st.info("Review summary report not found.")
+
+    # Executive takeaway strip
+    takeaways = []
+    if not categories.empty and "revenue" in categories and "category" in categories:
+        tc = categories["revenue"].sum()
+        top_c = categories.nlargest(1, "revenue").iloc[0]
+        if tc:
+            takeaways.append(("Top Category", str(top_c["category"]), f"{top_c['revenue'] / tc:.1%} of category revenue"))
+    if not regional.empty and "revenue" in regional and "customer_state" in regional:
+        tr = regional["revenue"].sum()
+        top_r = regional.nlargest(1, "revenue").iloc[0]
+        if tr:
+            takeaways.append(("Leading State", str(top_r["customer_state"]), f"{top_r['revenue'] / tr:.1%} of state revenue"))
+    if not filtered_monthly.empty and "monthly_revenue" in filtered_monthly:
+        fr = pd.to_numeric(filtered_monthly["monthly_revenue"], errors="coerce").fillna(0)
+        if len(fr) and fr.max() > 0:
+            pk = filtered_monthly.loc[fr.idxmax(), "order_month"]
+            takeaways.append(("Peak Month", str(pk), f"{money(fr.max())} recorded revenue"))
+    if not status_kpis.empty:
+        s = status_kpis.iloc[0]
+        takeaways.append(("Canceled Orders", number(s.get("canceled_orders")), "Isolated from delivered totals"))
+    if takeaways:
+        st.write("")
+        takeaway_strip(takeaways)
+
+    st.caption("All financial figures appear in the dataset's recorded currency with no conversion applied.")
+
+
+# =====================================================================
+# 2. Sales & Operations
+# =====================================================================
+elif page == "Sales & Operations":
+    render_page_header(
+        "Sales & Operations",
+        "Revenue momentum, category bubble matrix, proportional state treemap, and fulfillment operations.",
+        "Sales Analytics",
+    )
+
+    monthly = load_dataset("monthly_revenue")
+    if not monthly.empty:
+        monthly["order_month"] = monthly["order_month"].astype(str)
+        monthly = monthly.sort_values("order_month").reset_index(drop=True)
+    categories = clean_revenue(load_dataset("category_sales"))
+    regional = clean_revenue(load_dataset("regional_sales"))
+    statuses = load_dataset("order_status_analysis")
+
+    tab_trend, tab_cat, tab_region = st.tabs(["Revenue & Volume", "Category Performance", "Regional & Status"])
+
+    with tab_trend:
+        if not monthly.empty:
+            filtered_monthly = month_range_picker(monthly, "sales_period")
+            rev = pd.to_numeric(filtered_monthly["monthly_revenue"], errors="coerce").fillna(0)
+            orders = (
+                pd.to_numeric(filtered_monthly["monthly_orders"], errors="coerce").fillna(0)
+                if "monthly_orders" in filtered_monthly else pd.Series(dtype=float)
+            )
+            delta = None
+            if len(rev) >= 2 and rev.iloc[-2] > 0:
+                p = rev.iloc[-1] / rev.iloc[-2] - 1
+                delta = (f"{p:+.1%}", "up" if p >= 0 else "down")
+            cards = [
+                dict(label="Revenue in Period", value=money(rev.sum()), sub=f"{len(rev)} months", tone="cobalt", spark=rev.tolist()),
+            ]
+            if not orders.empty:
+                cards.append(dict(label="Orders in Period", value=number(orders.sum()), sub="Recorded volume", tone="navy", spark=orders.tolist()))
+                if orders.sum():
+                    cards.append(dict(label="Blended AOV", value=money(rev.sum() / orders.sum()), sub="Revenue / orders", tone="teal"))
+            cards.append(dict(label="Latest Month", value=money(rev.iloc[-1]), sub=str(filtered_monthly["order_month"].iloc[-1]), tone="sky", delta=delta))
+            kpi_row(cards)
+            st.write("")
+            combo_revenue_orders_card(
+                filtered_monthly,
+                title="Monthly Revenue vs. Order Volume",
+                subtitle="Hover any month to inspect exact recorded revenue and orders",
+                tag="Combo",
+                height=360,
+            )
+            with st.expander("View monthly data table & export CSV"):
+                st.dataframe(filtered_monthly, use_container_width=True, hide_index=True)
+                download_csv(filtered_monthly, "commerceiq_monthly_revenue.csv")
+        else:
+            st.info("Monthly revenue data is unavailable.")
+
+    with tab_cat:
+        if not categories.empty:
+            cat_options = sorted(categories["category"].dropna().astype(str).unique())
+            c1, c2 = st.columns([3, 1])
+            with c1:
+                selected_categories = st.multiselect("Product categories", cat_options, default=cat_options)
+            with c2:
+                top_n = st.slider("Show top", 5, 30, 15)
+            cat_filtered = categories[categories["category"].astype(str).isin(selected_categories)]
+            top_cats = cat_filtered.nlargest(top_n, "revenue")
+
+            left, right = st.columns([1.25, 1])
+            with left:
+                chart_card(
+                    top_cats, "category", "revenue", "hbar",
+                    title=f"Top {top_n} Categories by Revenue",
+                    subtitle="Monochromatic cobalt-to-midnight ranking with end labels",
+                    tag="Ranked",
+                    height=max(330, top_n * 26), show_labels=True,
+                )
+            with right:
+                ord_col = next((c for c in ("total_orders", "order_count", "orders", "items") if c in top_cats.columns), None)
+                if ord_col:
+                    with st.container(border=True):
+                        card_header("Revenue vs. Volume Matrix", "Pan/zoom bubble scatter across categories", "Interactive")
+                        sc = alt.Chart(top_cats).mark_circle(stroke="#FFFFFF", strokeWidth=1.5, opacity=0.88).encode(
+                            x=alt.X(f"{ord_col}:Q", title=ord_col.replace("_", " ").title(), axis=alt.Axis(format="~s")),
+                            y=alt.Y("revenue:Q", title="Revenue", axis=alt.Axis(format="~s")),
+                            size=alt.Size("revenue:Q", legend=None, scale=alt.Scale(range=[80, 900])),
+                            color=alt.Color("category:N", scale=alt.Scale(range=PALETTE), legend=None),
+                            tooltip=[
+                                alt.Tooltip("category:N"),
+                                alt.Tooltip("revenue:Q", format=",.2f"),
+                                alt.Tooltip(f"{ord_col}:Q", format=",.0f"),
+                            ],
+                        )
+                        _render_altair(sc, max(330, top_n * 26), interactive=True)
+                else:
+                    chart_card(
+                        top_cats.head(10), "category", "revenue", "lollipop",
+                        title="Top 10 Category Lollipop",
+                        subtitle="Clean editorial ranking",
+                        tag="Lollipop",
+                        height=max(330, top_n * 26),
+                    )
+            st.dataframe(cat_filtered.sort_values("revenue", ascending=False), use_container_width=True, hide_index=True)
+            download_csv(cat_filtered, "commerceiq_category_sales.csv")
+        else:
+            st.info("Category sales data is unavailable.")
+
+    with tab_region:
+        left, right = st.columns([1.35, 1])
+        with left:
+            treemap_card(
+                regional, "customer_state", "revenue",
+                title="Regional Revenue Treemap",
+                subtitle="Top 16 customer states sized by recorded revenue",
+                tag="Treemap",
+                max_items=16,
+            )
+        with right:
+            chart_card(
+                statuses, "order_status", "total_orders", "donut",
+                title="Order Status Mix",
+                subtitle="Center total across all recorded orders",
+                tag="Share",
+                height=315, colors=STATUS_COLORS,
+            )
+        if not regional.empty:
+            st.write("")
+            chart_card(
+                regional.nlargest(15, "revenue"), "customer_state", "revenue", "bar",
+                title="Top 15 Customer States",
+                subtitle="Peak state highlighted in midnight navy",
+                tag="Ranking",
+                height=310, y_format="~s",
+            )
+            download_csv(regional, "commerceiq_regional_sales.csv")
+
+
+# =====================================================================
+# 3. Customer Intelligence
+# =====================================================================
+elif page == "Customer Intelligence":
+    render_page_header(
+        "Customer Intelligence",
+        "RFM segmentation, cluster value matrix, interactive retention heatmap, and K-means silhouette evaluation.",
+        "Customer Analytics",
+    )
+
+    segments = load_dataset("customer_segment_analysis")
+    retention = load_dataset("customer_retention_analysis")
+    rfm = load_dataset("customer_rfm")
+    tuning = load_dataset("kmeans_tuning")
+
+    if not segments.empty:
+        kpi_row([
+            dict(label="RFM Segments", value=number(segments["cluster"].nunique()), sub="K-means clusters", tone="navy"),
+            dict(label="Customers", value=number(segments["customer_count"].sum()), sub="Unique buyers represented", tone="cobalt"),
+            dict(label="Total Spend", value=compact(segments["total_customer_spending"].sum()), sub=money(segments["total_customer_spending"].sum()), tone="teal"),
+        ])
+    else:
+        st.warning("Customer segment analysis is unavailable.")
+
+    st.write("")
+    tab_seg, tab_ret, tab_rfm = st.tabs(["Segments & Value Matrix", "Retention Heatmap", "RFM & Clustering"])
+
+    with tab_seg:
+        if not segments.empty:
+            if "cluster" in segments:
+                options = sorted(segments["cluster"].dropna().unique().tolist())
+                chosen = st.multiselect("Select RFM clusters", options, default=options)
+                filtered = segments[segments["cluster"].isin(chosen)]
+            else:
+                filtered = segments
+
+            left, right = st.columns(2)
+            with left:
+                chart_card(
+                    filtered, "cluster", "customer_count", "bar",
+                    title="Customers per Segment",
+                    subtitle="Largest cohort highlighted in midnight navy",
+                    tag="Count",
+                    height=310, x_sort="ascending", tip_format=",.0f",
+                )
+            with right:
+                chart_card(
+                    filtered, "cluster", "total_customer_spending", "donut",
+                    title="Spending Share by Segment",
+                    subtitle="Center total across selected clusters",
+                    tag="Spend",
+                    height=310,
+                )
+
+            if all(c in filtered.columns for c in ("cluster", "customer_count", "total_customer_spending")):
+                st.write("")
+                with st.container(border=True):
+                    card_header("Segment Value Matrix", "Customer volume vs. total spending (bubble size = total spend)", "Bubble")
+                    bub = alt.Chart(filtered).mark_circle(stroke="#FFFFFF", strokeWidth=2, opacity=0.9).encode(
+                        x=alt.X("customer_count:Q", title="Customer Count", axis=alt.Axis(format="~s")),
+                        y=alt.Y("total_customer_spending:Q", title="Total Spending", axis=alt.Axis(format="~s")),
+                        size=alt.Size("total_customer_spending:Q", legend=None, scale=alt.Scale(range=[260, 1900])),
+                        color=alt.Color("cluster:N", scale=alt.Scale(range=PALETTE)),
+                        tooltip=["cluster:N", alt.Tooltip("customer_count:Q", format=",.0f"), alt.Tooltip("total_customer_spending:Q", format=",.2f")],
+                    )
+                    lbl = alt.Chart(filtered).mark_text(dy=-18, fontSize=11, fontWeight=700, color="#0A1329").encode(
+                        x="customer_count:Q", y="total_customer_spending:Q", text="cluster:N"
+                    )
+                    _render_altair(bub + lbl, 290, interactive=True)
+
+            st.dataframe(filtered, use_container_width=True, hide_index=True)
+            download_csv(filtered, "commerceiq_customer_segments.csv")
+        else:
+            st.info("Segment data is unavailable.")
+
+    with tab_ret:
+        if not retention.empty:
+            group_options = sorted(retention["recency_group"].dropna().astype(str).unique())
+            selected_groups = st.multiselect("Recency groups", group_options, default=group_options)
+            retained = retention[retention["recency_group"].astype(str).isin(selected_groups)]
+            if "cluster" in retained.columns and "customer_count" in retained.columns:
+                heatmap_card(
+                    retained, "recency_group", "cluster", "customer_count",
+                    title="Retention Cohort Heatmap",
+                    subtitle="Customer concentration across cluster and recency bucket",
+                    tag="Heatmap",
+                    height=330,
+                )
+            else:
+                chart_card(
+                    retained.sort_values(
+                        "recency_group",
+                        key=lambda s: pd.to_numeric(s.astype(str).str.extract(r"(\d+)")[0], errors="coerce"),
+                    ),
+                    "recency_group", "customer_count", "bar",
+                    title="Customers by Recency Group",
+                    subtitle="Ordered from most recent to oldest bucket",
+                    tag="Recency",
+                    height=320, x_sort=None, tip_format=",.0f",
+                )
+            st.dataframe(retained, use_container_width=True, hide_index=True)
+            download_csv(retained, "commerceiq_customer_retention.csv")
+        else:
+            st.info("Retention data is unavailable.")
+
+    with tab_rfm:
+        if not tuning.empty:
+            tdf = tuning.sort_values("k").copy()
+            best_idx = tdf["silhouette_score"].idxmax()
+            best_k = tdf.loc[best_idx, "k"]
+            best_score = tdf.loc[best_idx, "silhouette_score"]
+            with st.container(border=True):
+                card_header(
+                    "K-Means Silhouette Selection Curve",
+                    f"Best separation observed at k = {best_k} (score {best_score:.4f})",
+                    "Evaluation",
+                )
+                base = alt.Chart(tdf).encode(
+                    x=alt.X("k:O", title="Cluster Count (k)", axis=alt.Axis(labelAngle=0, grid=False)),
+                    y=alt.Y("silhouette_score:Q", title="Silhouette Score", axis=alt.Axis(format=".3f")),
+                )
+                line = base.mark_line(color="#1E5BF0", strokeWidth=2.5, interpolate="monotone")
+                pts = base.mark_circle(size=72, color="#FFFFFF", stroke="#1E5BF0", strokeWidth=2.2).encode(
+                    tooltip=[alt.Tooltip("k:O"), alt.Tooltip("silhouette_score:Q", format=".4f")]
+                )
+                best_df = tdf.loc[[best_idx]]
+                peak_dot = alt.Chart(best_df).mark_circle(size=140, color="#0D9488", stroke="#FFFFFF", strokeWidth=2).encode(
+                    x="k:O", y="silhouette_score:Q"
+                )
+                peak_lbl = alt.Chart(best_df).mark_text(dy=-14, font="IBM Plex Mono", fontSize=11, fontWeight=600, color="#0D9488").encode(
+                    x="k:O", y="silhouette_score:Q", text=alt.Text("silhouette_score:Q", format=".4f")
+                )
+                _render_altair(line + pts + peak_dot + peak_lbl, 290)
+
+        if not rfm.empty:
+            with st.expander("Explore customer RFM records"):
+                st.caption("RFM = Recency, Frequency, Monetary value.")
+                st.dataframe(rfm.head(500), use_container_width=True, hide_index=True)
+                st.caption(f"Showing up to 500 of {len(rfm):,} records.")
+                download_csv(rfm, "commerceiq_customer_rfm.csv")
+        if tuning.empty and rfm.empty:
+            st.info("RFM and clustering data are unavailable.")
+
+
+# =====================================================================
+# 4. Review Intelligence
+# =====================================================================
+elif page == "Review Intelligence":
+    render_page_header(
+        "Review Intelligence",
+        "Predicted sentiment split, star-rating alignment, 23-month trends, top Portuguese negative terms, and searchable review feedback.",
+        "NLP Baseline V1",
+    )
+    st.markdown(
+        '<div class="quiet-note"><strong>Model basis caveat:</strong> '
+        'Sentiment labels are generated by a rating-supervised proxy model (TF-IDF + Logistic Regression Baseline V1), '
+        'not independently labeled human annotations. Portuguese comments are preserved verbatim.</div>',
+        unsafe_allow_html=True,
+    )
+
+    reviews = load_reviews()
+    metrics = load_json_report("review_sentiment_metrics.json")
+    summary_json = load_json_report("review_analytics_summary.json")
+
+    if reviews.empty and not summary_json:
+        st.error("Review prediction files are missing or could not be read.")
+    else:
+        if not reviews.empty and "predicted_sentiment" in reviews:
+            counts = (
+                reviews["predicted_sentiment"]
+                .value_counts()
+                .rename_axis("sentiment")
+                .reset_index(name="reviews")
+            )
+            total = len(reviews)
+            negative = int((reviews["predicted_sentiment"] == "negative").sum())
+            positive = int((reviews["predicted_sentiment"] == "positive").sum())
+            neutral = int((reviews["predicted_sentiment"] == "neutral").sum())
+        else:
+            overall = summary_json.get("overall_sentiment", {}) if isinstance(summary_json, dict) else {}
+            positive = int(overall.get("positive", {}).get("count", 0))
+            negative = int(overall.get("negative", {}).get("count", 0))
+            neutral = int(overall.get("neutral", {}).get("count", 0))
+            total = int(summary_json.get("written_reviews_analyzed", positive + negative + neutral))
+            counts = pd.DataFrame([
+                {"sentiment": "positive", "reviews": positive},
+                {"sentiment": "neutral", "reviews": neutral},
+                {"sentiment": "negative", "reviews": negative},
+            ])
+
+        kpi_row([
+            dict(label="Written Reviews", value=number(total), sub="Comments analyzed", tone="navy"),
+            dict(label="Positive (Proxy)", value=number(positive),
+                 sub=f"{positive / total:.1%} share" if total else "", tone="teal", bar=(positive / total) if total else None),
+            dict(label="Neutral (Proxy)", value=number(neutral),
+                 sub=f"{neutral / total:.1%} share" if total else "", tone="amber", bar=(neutral / total) if total else None),
+            dict(label="Negative (Proxy)", value=number(negative),
+                 sub=f"{negative / total:.1%} share" if total else "", tone="rose", bar=(negative / total) if total else None),
+        ])
+
+        st.write("")
+        left, right = st.columns([1, 1.35])
+        with left:
+            chart_card(
+                counts, "sentiment", "reviews", "donut",
+                title="Sentiment Distribution",
+                subtitle="Center total across all written reviews",
+                tag="Proxy",
+                height=320, colors=SENTIMENT_COLORS,
+            )
+        with right:
+            rating_rows = summary_json.get("sentiment_by_rating", []) if isinstance(summary_json, dict) else []
+            with st.container(border=True):
+                norm_mode = st.radio(
+                    "Star-rating display",
+                    ["Counts", "100% Share"],
+                    horizontal=True,
+                    label_visibility="collapsed",
+                    key="sig_rating_mode",
+                )
+                card_header(
+                    "Sentiment by Actual Star Rating",
+                    "100% normalized proportion" if norm_mode == "100% Share" else "Stacked written review counts",
+                    norm_mode,
+                )
+                if rating_rows:
+                    rmelt = pd.DataFrame(rating_rows).melt(
+                        id_vars="review_score",
+                        value_vars=["negative", "neutral", "positive"],
+                        var_name="sentiment",
+                        value_name="reviews",
+                    )
+                    stk = alt.Chart(rmelt).mark_bar(cornerRadius=2).encode(
+                        x=alt.X("review_score:O", title="Star Rating", axis=alt.Axis(labelAngle=0, grid=False)),
+                        y=alt.Y(
+                            "reviews:Q",
+                            stack="normalize" if norm_mode == "100% Share" else "zero",
+                            title="Share" if norm_mode == "100% Share" else "Reviews",
+                            axis=alt.Axis(format="%" if norm_mode == "100% Share" else "~s"),
+                        ),
+                        color=alt.Color("sentiment:N", scale=_scale_for(SENTIMENT_COLORS)),
+                        tooltip=[
+                            alt.Tooltip("review_score:O", title="Stars"),
+                            alt.Tooltip("sentiment:N"),
+                            alt.Tooltip("reviews:Q", format=",.0f"),
+                        ],
+                    )
+                    _render_altair(stk, 268)
+                elif not reviews.empty and "review_score" in reviews:
+                    ratings = reviews.groupby("review_score").size().reset_index(name="reviews")
+                    bars = alt.Chart(ratings).mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4, color="#1E5BF0").encode(
+                        x=alt.X("review_score:O", title="Stars", axis=alt.Axis(labelAngle=0, grid=False)),
+                        y=alt.Y("reviews:Q", title=None, axis=alt.Axis(format="~s")),
+                    )
+                    _render_altair(bars, 268)
+
+        monthly_sent = summary_json.get("monthly_sentiment", []) if isinstance(summary_json, dict) else []
+        top_terms = summary_json.get("top_negative_terms", []) if isinstance(summary_json, dict) else []
+        if monthly_sent or top_terms:
+            st.write("")
+            mc, tc = st.columns([1.3, 1])
+            with mc:
+                if monthly_sent:
+                    with st.container(border=True):
+                        card_header(
+                            "Monthly Sentiment Volume",
+                            "23-month stacked area from review_analytics_summary.json",
+                            "2016–2018",
+                        )
+                        ms = pd.DataFrame(monthly_sent).melt(
+                            id_vars="month",
+                            value_vars=["positive", "neutral", "negative"],
+                            var_name="sentiment",
+                            value_name="reviews",
+                        )
+                        area_s = alt.Chart(ms).mark_area(opacity=0.80, interpolate="monotone").encode(
+                            x=alt.X("month:O", title=None, axis=alt.Axis(labelAngle=-35, labelOverlap="parity", grid=False)),
+                            y=alt.Y("reviews:Q", stack="zero", title=None, axis=alt.Axis(format="~s")),
+                            color=alt.Color("sentiment:N", scale=_scale_for(SENTIMENT_COLORS)),
+                            tooltip=[alt.Tooltip("month:O"), alt.Tooltip("sentiment:N"), alt.Tooltip("reviews:Q", format=",.0f")],
+                        )
+                        _render_altair(area_s, 330)
+            with tc:
+                if top_terms:
+                    chart_card(
+                        pd.DataFrame(top_terms).head(15), "term", "count", "lollipop",
+                        title="Top Negative Terms (Portuguese)",
+                        subtitle="Descriptive token counts — not verified causes",
+                        tag="Tokens",
+                        height=330, y_format="~s", tip_format=",.0f",
+                    )
+
+        if not reviews.empty and "predicted_sentiment" in reviews:
+            st.divider()
+            sentiments = sorted(reviews["predicted_sentiment"].dropna().unique())
+            f1, f2, f3 = st.columns([1, 1, 1.6])
+            with f1:
+                chosen_sentiments = st.multiselect("Predicted sentiment", sentiments, default=sentiments)
+            with f2:
+                if "review_score" in reviews:
+                    score_values = sorted(reviews["review_score"].dropna().unique())
+                    chosen_scores = st.multiselect("Star rating", score_values, default=score_values)
+                else:
+                    chosen_scores = []
+            with f3:
+                search_text = st.text_input("Search review text", placeholder="entrega, prazo, qualidade, delivery...")
+
+            filtered = reviews[reviews["predicted_sentiment"].isin(chosen_sentiments)].copy()
+            if chosen_scores and "review_score" in filtered:
+                filtered = filtered[filtered["review_score"].isin(chosen_scores)]
+            if search_text.strip() and "review_text" in filtered:
+                filtered = filtered[
+                    filtered["review_text"].fillna("").str.contains(search_text.strip(), case=False, regex=False)
+                ]
+            st.caption(f"{len(filtered):,} matching reviews")
+            display_cols = [
+                col for col in ["review_score", "predicted_sentiment", "review_creation_date", "review_text"]
+                if col in filtered.columns
+            ]
+            st.dataframe(filtered[display_cols].head(500), use_container_width=True, hide_index=True)
+            download_csv(filtered, "commerceiq_filtered_reviews.csv")
+
+        if metrics:
+            with st.expander("Model evaluation & limitations JSON"):
+                st.json(metrics)
+
+
+# =====================================================================
+# 5. AI Business Assistant
+# =====================================================================
+elif page == "AI Business Assistant":
+    render_page_header(
+        "AI Business Assistant",
+        "Ask business questions in natural English. Your local six-agent workflow retrieves evidence, validates findings, and compiles a grounded report.",
+        "Six-Agent LangGraph",
+    )
+
+    examples = [
+        "What are the overall business KPIs?",
+        "Show monthly revenue trends.",
+        "Which product categories have the highest sales?",
+        "What do negative customer reviews say about delivery?",
+        "Compare customer segments by spending.",
+        "What are the total orders and revenue, and what do negative customer reviews say about delivery?",
+    ]
+
+    ask_col, how_col = st.columns([1.65, 1])
+    with ask_col:
+        with st.container(border=True):
+            card_header("Ask CommerceIQ", "Select a template or type your own business question", "Natural Language")
+            selected_example = st.selectbox("Examples", ["Choose an example..."] + examples)
+            default_question = "" if selected_example == "Choose an example..." else selected_example
+            question = st.text_area(
+                "Your business question",
+                value=default_question,
+                height=118,
+                placeholder="e.g. Which product categories generate the highest revenue?",
+            )
+            run_clicked = st.button(
+                "Run CommerceIQ analysis",
+                type="primary",
+                disabled=not question.strip(),
+                use_container_width=True,
+            )
+    with how_col:
+        st.markdown(
+            '<div class="pipe-guide">'
+            '<h4>Six-Agent Pipeline</h4>'
+            '<div class="pg-row"><span class="pg-num">01</span><span><b>Router</b> selects specialist agents.</span></div>'
+            '<div class="pg-row"><span class="pg-num">02</span><span><b>SQL Analyst</b> runs allowlisted Spark queries.</span></div>'
+            '<div class="pg-row"><span class="pg-num">03</span><span><b>Review RAG</b> retrieves grounded customer reviews.</span></div>'
+            '<div class="pg-row"><span class="pg-num">04</span><span><b>Insight</b> interprets combined evidence.</span></div>'
+            '<div class="pg-row"><span class="pg-num">05</span><span><b>Validator</b> verifies coverage &amp; caveats.</span></div>'
+            '<div class="pg-row"><span class="pg-num">06</span><span><b>Report</b> composes the executive answer.</span></div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+
+    if run_clicked:
+        from src.agents.workflow import run_commerceiq
+
+        started = time.time()
+        try:
+            with st.spinner("Running the six-agent workflow..."):
+                result = run_commerceiq(question.strip())
+            st.session_state.last_result = result
+            st.session_state.last_question = question.strip()
+            st.session_state.last_run_seconds = time.time() - started
+        except Exception as exc:
+            st.session_state.last_result = None
+            st.error(f"Workflow failed: {exc}")
+
+    result = st.session_state.last_result
+    if result:
+        report = result.get("final_report") or {}
+        route = result.get("route") or {}
+        sql_result = result.get("sql_result") or {}
+        validation = result.get("validation") or {}
+        st.divider()
+
+        stat_cards = []
+        if st.session_state.last_run_seconds is not None:
+            stat_cards.append(dict(label="Execution Time", value=f"{st.session_state.last_run_seconds:.1f}s", sub="End to end", tone="cobalt"))
+        stat_cards.append(dict(label="Pipeline Steps", value=str(len(route.get("pipeline") or [])) or "0", sub="Selected by router", tone="navy"))
+        stat_cards.append(dict(label="Evidence Rows", value=number(sql_result.get("row_count", len(sql_result.get("rows") or []))), sub="SQL Analyst output", tone="sky"))
+        stat_cards.append(dict(
+            label="Validation", value=str(validation.get("status", "—")), sub="Validator verdict",
+            tone="teal" if status_tone(validation.get("status", "")) == "good" else "amber",
+        ))
+        kpi_row(stat_cards)
+        st.write("")
+
+        with st.container(border=True):
+            card_header("Evidence-Based Report", st.session_state.last_question or "", "Markdown")
+            if report.get("answer_markdown"):
+                st.markdown(report["answer_markdown"])
+            else:
+                st.warning("The workflow did not produce a final report.")
+
+        report_text = report.get("answer_markdown", "")
+        if report_text:
+            st.download_button(
+                "Download business report (.md)",
+                report_text.encode("utf-8"),
+                file_name="commerceiq_business_report.md",
+                mime="text/markdown",
+            )
+
+        if sql_result.get("rows"):
+            with st.expander("SQL evidence & returned rows"):
+                st.json({
+                    "status": sql_result.get("status"),
+                    "sql": sql_result.get("sql"),
+                    "row_count": sql_result.get("row_count"),
+                    "provenance": sql_result.get("provenance"),
+                })
+                try:
+                    sql_frame = pd.DataFrame(sql_result["rows"])
+                    st.dataframe(sql_frame, use_container_width=True)
+                    download_csv(sql_frame, "commerceiq_query_results.csv")
+                except Exception:
+                    st.json(sql_result.get("rows"))
+
+        with st.expander("Full workflow payload"):
+            st.json({
+                "route": route,
+                "sql_result": sql_result,
+                "review_result": result.get("review_result"),
+                "insight_result": result.get("insight_result"),
+                "validation": result.get("validation"),
+                "final_report_status": report.get("status"),
+                "errors": result.get("errors"),
+            })
+
+
+# =====================================================================
+# 6. Agent Control Room
+# =====================================================================
+elif page == "Agent Control Room":
+    render_page_header(
+        "Agent Control Room",
+        "Inspect the latest six-agent workflow execution, routing path, specialist verdicts, and error envelope.",
+        "Execution Trace",
+    )
+
+    result = st.session_state.last_result
+    agent_definitions = [
+        ("Router Agent", "route", "Routes English questions to specialists."),
+        ("SQL Analyst Agent", "sql_result", "Runs read-only allowlisted Spark SQL."),
+        ("Insight Agent", "insight_result", "Interprets structured quantitative evidence."),
+        ("Review RAG Agent", "review_result", "Retrieves grounded customer reviews."),
+        ("Validator Agent", "validation", "Checks evidence coverage & limitations."),
+        ("Report Agent", "final_report", "Compiles the executive markdown report."),
+    ]
+
+    if not result:
+        st.info("No workflow executed in this session yet. Run a question in the AI Business Assistant to inspect live agent traces.")
+    else:
+        route = result.get("route") or {}
+        pipeline = route.get("pipeline") or []
+
+        statuses_by_agent = []
+        for label, key, description in agent_definitions:
+            payload = result.get(key)
+            if key == "route":
+                status = route.get("status", "unknown")
+            elif key in ("sql_result", "review_result"):
+                status = (payload or {}).get("status", "skipped")
+            elif key in ("validation", "final_report"):
+                status = (payload or {}).get("status", "not returned")
+            else:
+                status = ((payload.get("status") if isinstance(payload, dict) else None) or "completed") if payload else "skipped"
+            statuses_by_agent.append((label, description, str(status)))
+
+        ran = sum(1 for *_, st_ in statuses_by_agent if status_tone(st_) != "mute")
+        errs = result.get("errors") or []
+        kpi_row([
+            dict(label="Agents Executed", value=f"{ran} / 6", sub="Selected by router", tone="cobalt", bar=ran / 6),
+            dict(
+                label="Execution Time",
+                value=(f"{st.session_state.last_run_seconds:.1f}s" if st.session_state.last_run_seconds is not None else "—"),
+                sub="End to end", tone="navy",
+            ),
+            dict(label="Errors Reported", value=str(len(errs) if hasattr(errs, "__len__") else 0),
+                 sub="Workflow errors", tone="rose" if errs else "teal"),
+        ])
+
+        if pipeline:
+            trail = '<span class="route-arrow">→</span>'.join(escape(str(p)) for p in pipeline)
+            st.markdown(f'<div class="route-bar">{trail}</div>', unsafe_allow_html=True)
+
+        nodes = []
+        for i, (label, description, status) in enumerate(statuses_by_agent, start=1):
+            tone = status_tone(status)
+            nodes.append(
+                f'<div class="agent-node {tone}">'
+                f'<div><div class="an-top"><span class="an-step">0{i}</span>'
+                f'<span class="an-status {tone}">{escape(status)}</span></div>'
+                f'<div class="an-name">{escape(label)}</div>'
+                f'<div class="an-desc">{escape(description)}</div></div>'
+                '</div>'
+            )
+        st.markdown(f'<div class="agent-grid">{"".join(nodes)}</div>', unsafe_allow_html=True)
+
+        with st.expander("Router decision"):
+            st.json(route)
+        if result.get("errors"):
+            st.warning("Workflow reported errors.")
+            st.json(result["errors"])
+
+
+# =====================================================================
+# 7. System & Data
+# =====================================================================
+elif page == "System & Data":
+    render_page_header(
+        "System & Data",
+        "Hadoop and Kafka port reachability, dataset registry provenance audit, and generated report artifacts.",
+        "Infrastructure",
+    )
+
+    services = [
+        ("HDFS NameNode UI", "127.0.0.1", 9870),
+        ("HDFS RPC", "127.0.0.1", 9000),
+        ("Kafka Broker", "127.0.0.1", 9092),
+    ]
+    kpi_row([
+        dict(
+            label=name,
+            value="Reachable" if port_status(host, port) else "Offline",
+            sub=f"{host}:{port} (TCP check)",
+            tone="teal" if port_status(host, port) else "rose",
+        )
+        for name, host, port in services
+    ])
+    st.caption("Service checks verify local TCP port reachability, not full application-level health probes.")
+
+    st.divider()
+    registry = load_registry()
+    rows = [
+        {
+            "Dataset": name,
+            "Category": info.get("category", ""),
+            "Provenance": info.get("provenance", ""),
+            "Available": (ROOT / info["path"]).exists(),
+            "Description": info.get("description", ""),
+        }
+        for name, info in registry.items()
+    ]
+    registry_frame = pd.DataFrame(rows)
+    if not registry_frame.empty:
+        avail = int(registry_frame["Available"].sum())
+        kpi_row([
+            dict(label="Datasets Online", value=f"{avail} / {len(registry_frame)}",
+                 sub="dataset_registry.json", tone="cobalt", bar=avail / len(registry_frame)),
+            dict(label="Categories", value=str(registry_frame["Category"].nunique()), sub="Analytical layers", tone="navy"),
+            dict(label="Provenance Types", value=str(registry_frame["Provenance"].nunique()), sub="Real vs synthetic tagged", tone="teal"),
+        ])
+
+        st.write("")
+        p_col, c_col = st.columns([1, 1.35])
+        with p_col:
+            prov_df = registry_frame.groupby("Provenance").size().reset_index(name="datasets")
+            chart_card(
+                prov_df, "Provenance", "datasets", "donut",
+                title="Dataset Provenance Mix",
+                subtitle="Explicit separation of real vs synthetic data",
+                tag="Audit",
+                height=300, colors=PROVENANCE_COLORS,
+            )
+        with c_col:
+            cat_df = registry_frame.groupby("Category").size().reset_index(name="datasets")
+            chart_card(
+                cat_df, "Category", "datasets", "hbar",
+                title="Datasets per Category",
+                subtitle="Registered Parquet directories",
+                tag="Registry",
+                height=300, show_labels=True, y_format="d", tip_format=",.0f",
+            )
+
+        st.write("")
+        category_filter = st.multiselect(
+            "Filter dataset categories",
+            sorted(registry_frame["Category"].dropna().unique()),
+            default=sorted(registry_frame["Category"].dropna().unique()),
+        )
+        visible = registry_frame[registry_frame["Category"].isin(category_filter)]
+        st.dataframe(visible, use_container_width=True, hide_index=True)
+        download_csv(visible, "commerceiq_dataset_registry.csv")
+    else:
+        st.info("No datasets are registered.")
+
+    st.divider()
+    report_files = sorted(REPORTS.glob("*")) if REPORTS.exists() else []
+    if report_files:
+        rep_df = pd.DataFrame([
+            {"File": p.name, "Size (KB)": round(p.stat().st_size / 1024, 1), "Type": p.suffix.lower()}
+            for p in report_files if p.is_file()
+        ])
+        chart_card(
+            rep_df.nlargest(12, "Size (KB)"), "File", "Size (KB)", "lollipop",
+            title="Report Artifact Sizes (KB)",
+            subtitle="Generated outputs inside G:\\CommerceIQ\\reports",
+            tag="Reports",
+            height=300, y_format="~s", tip_format=",.1f",
+        )
+        st.dataframe(rep_df, use_container_width=True, hide_index=True)
+    else:
+        st.info("No report files found.")
+
+
+# ---------- Footer ----------
+st.divider()
+st.markdown(
+    '<div class="foot">'
+    '<span>CommerceIQ · Signature Executive Edition</span>'
+    '<span>Local-First Big Data &amp; Six-Agent BI · Zero Paid APIs</span>'
+    '</div>',
+    unsafe_allow_html=True,
+)

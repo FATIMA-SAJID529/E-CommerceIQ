@@ -1,0 +1,901 @@
+COMMERCEIQ INTEGRATION AUDIT
+Python: Python 3.11.18
+
+========== src\agents\registry.py ==========
+import json
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+REGISTRY_PATH = PROJECT_ROOT / "config" / "agents" / "dataset_registry.json"
+
+
+def load_registry():
+    """Load the central CommerceIQ dataset registry."""
+    if not REGISTRY_PATH.is_file():
+        raise FileNotFoundError(f"Registry not found: {REGISTRY_PATH}")
+
+    with open(REGISTRY_PATH, encoding="utf-8-sig") as file:
+        return json.load(file)
+
+
+def list_datasets():
+    """Return the names of all registered datasets."""
+    return list(load_registry()["datasets"].keys())
+
+
+def get_dataset(name):
+    """Return metadata for a registered dataset."""
+    datasets = load_registry()["datasets"]
+
+    if name not in datasets:
+        raise KeyError(f"Dataset '{name}' is not registered.")
+
+    return datasets[name]
+
+
+def get_dataset_path(name):
+    """Return the absolute path of a registered dataset."""
+    dataset = get_dataset(name)
+    return PROJECT_ROOT / dataset["path"]
+
+
+def validate_registry():
+    """Check that every registered dataset directory exists."""
+    datasets = load_registry()["datasets"]
+
+    missing = [
+        name
+        for name, info in datasets.items()
+        if not (PROJECT_ROOT / info["path"]).is_dir()
+    ]
+
+    return {
+        "total_datasets": len(datasets),
+        "missing_datasets": missing,
+        "valid": bool(datasets) and not missing
+    }
+
+========== src\agents\router.py ==========
+from src.agents.registry import list_datasets
+
+
+def route_question(question):
+    """Route an English business question to the relevant specialist."""
+
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("Please provide a non-empty question.")
+
+    text = question.lower()
+    specialists = []
+
+    review_keywords = [
+        "review", "customer feedback", "complaint",
+        "sentiment", "positive feedback", "negative feedback", "unhappy", "satisfied", "dissatisfied", "product quality", "delivery service", "what do customers say", "customer opinions"
+    ]
+
+    insight_keywords = [
+        "trend", "trends", "why", "explain", "compare",
+        "comparison", "insight", "recommend", "recommendation",
+        "pattern", "performance"
+    ]
+
+    sql_keywords = [
+        "revenue", "sales", "orders", "order count",
+        "average order value", "aov", "freight",
+        "kpi", "kpis", "customers", "customer count",
+        "category", "region", "monthly", "status",
+        "segment", "segmentation", "rfm", "retention",
+        "churn", "repeat purchase", "market basket",
+        "association rules", "product recommendation"
+    ]
+
+    if any(keyword in text for keyword in review_keywords):
+        specialists.append("review_rag")
+
+    if any(keyword in text for keyword in insight_keywords):
+        specialists.append("insight")
+
+    if any(keyword in text for keyword in sql_keywords):
+        specialists.append("sql_analyst")
+
+    if not specialists:
+        return {
+            "question": question.strip(),
+            "specialists": [],
+            "status": "needs_clarification",
+            "reason": "The question does not match a supported business topic."
+        }
+
+    return {
+        "question": question.strip(),
+        "specialists": specialists,
+        "status": "routed",
+        "reason": "Matched the question against specialist routing rules.",
+        "pipeline": ["validator", "report"]
+    }
+
+
+if __name__ == "__main__":
+    print("Available registered datasets:", len(list_datasets()))
+
+
+========== src\agents\sql_analyst.py ==========
+import os
+import sys
+import base64
+import math
+from threading import Event, Timer
+from uuid import uuid4
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from pyspark.sql import SparkSession
+
+from src.agents.registry import get_dataset, get_dataset_path
+from src.agents.sql_security import validate_read_only_query, get_referenced_tables
+
+
+def create_spark_session():
+    """Create a lightweight Spark session for CommerceIQ."""
+
+    os.environ["PYSPARK_PYTHON"] = sys.executable
+    os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
+
+    spark = (
+        SparkSession.builder
+        .master("local[2]")
+        .appName("CommerceIQ-SQL-Analyst")
+        .config("spark.driver.memory", "2g")
+        .config("spark.sql.shuffle.partitions", "4")
+        .config("spark.default.parallelism", "2")
+        .config("spark.ui.enabled", "false")
+        .getOrCreate()
+    )
+
+    spark.sparkContext.setLogLevel("ERROR")
+    return spark
+
+
+def load_dataset(spark, dataset_name):
+    """Load one registered Parquet dataset without scanning all its rows."""
+
+    metadata = get_dataset(dataset_name)
+    dataset_path = get_dataset_path(dataset_name)
+
+    if not dataset_path.is_dir():
+        raise FileNotFoundError(
+            f"Dataset directory does not exist: {dataset_path}"
+        )
+
+    existing_views = {
+        view.name.lower()
+        for view in spark.catalog.listTables()
+        if view.isTemporary
+    }
+
+    if dataset_name.lower() in existing_views:
+        dataframe = spark.table(dataset_name)
+        already_loaded = True
+    else:
+        dataframe = spark.read.parquet(str(dataset_path))
+        dataframe.createOrReplaceTempView(dataset_name)
+        already_loaded = False
+
+    return {
+        "dataset": dataset_name,
+        "dataframe": dataframe,
+        "rows": None,
+        "columns": dataframe.columns,
+        "provenance": metadata["provenance"],
+        "description": metadata["description"],
+        "already_loaded": already_loaded
+    }
+
+
+def run_select_query(spark, query):
+    """Validate, load required datasets, and execute a read-only SQL query."""
+
+    safe_query = validate_read_only_query(query)
+
+    # Load only registered datasets referenced by this query.
+    required_datasets = get_referenced_tables(query)
+
+    for dataset_name in required_datasets:
+        load_dataset(spark, dataset_name)
+
+    return spark.sql(safe_query)
+
+
+
+def to_json_safe(value):
+    """Convert Spark result values into JSON-compatible Python values."""
+
+    if isinstance(value, Decimal):
+        return str(value)
+
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+
+    if isinstance(value, bytes):
+        return base64.b64encode(value).decode("ascii")
+
+    if isinstance(value, dict):
+        return {
+            str(key): to_json_safe(item)
+            for key, item in value.items()
+        }
+
+    if isinstance(value, (list, tuple)):
+        return [to_json_safe(item) for item in value]
+
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Non-finite floats cannot be serialized as JSON.")
+        return value
+
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+
+    raise TypeError(
+        f"Unsupported result value type: {type(value).__name__}"
+    )
+
+
+
+def collect_with_timeout(spark, dataframe, max_rows, timeout_seconds=60):
+    """Collect bounded query results with a Spark job cancellation timeout."""
+
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0
+    ):
+        raise ValueError("timeout_seconds must be a positive finite number.")
+
+    sc = spark.sparkContext
+    job_group_id = f"commerceiq_sql_{uuid4().hex}"
+    timeout_reached = Event()
+
+    sc.setJobGroup(
+        job_group_id,
+        "CommerceIQ SQL Analyst query",
+        interruptOnCancel=True
+    )
+
+    def cancel_query():
+        timeout_reached.set()
+        sc.cancelJobGroup(job_group_id)
+
+    timer = Timer(timeout_seconds, cancel_query)
+    timer.daemon = True
+    timer.start()
+
+    try:
+        rows = dataframe.limit(max_rows + 1).collect()
+
+        if timeout_reached.is_set():
+            raise TimeoutError(
+                f"SQL query exceeded its {timeout_seconds}-second execution limit."
+            )
+
+        return rows
+
+    except Exception as exc:
+        if timeout_reached.is_set():
+            raise TimeoutError(
+                f"SQL query exceeded its {timeout_seconds}-second execution limit."
+            ) from exc
+        raise
+
+    finally:
+        timer.cancel()
+        sc.setLocalProperty("spark.jobGroup.id", None)
+        sc.setLocalProperty("spark.job.description", None)
+        sc.setLocalProperty("spark.job.interruptOnCancel", None)
+
+
+def execute_query_result(spark, query, max_rows=100, timeout_seconds=60):
+    """Execute a validated query and return a bounded result payload."""
+
+    if isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows < 1:
+        raise ValueError("max_rows must be a positive integer.")
+
+    required_datasets = get_referenced_tables(query)
+    dataframe = run_select_query(spark, query)
+
+    dataset_metadata = []
+
+    for dataset_name in required_datasets:
+        metadata = get_dataset(dataset_name)
+
+        dataset_metadata.append({
+            "dataset": dataset_name,
+            "provenance": metadata["provenance"],
+            "description": metadata["description"]
+        })
+
+    # Fetch one extra row to detect truncation without counting the full result.
+    fetched_rows = collect_with_timeout(
+        spark, dataframe, max_rows, timeout_seconds
+    )
+
+    truncated = len(fetched_rows) > max_rows
+    displayed_rows = fetched_rows[:max_rows]
+
+    return {
+        "columns": dataframe.columns,
+        "rows": [to_json_safe(row.asDict(recursive=True)) for row in displayed_rows],
+        "returned_rows": len(displayed_rows),
+        "max_rows": max_rows,
+        "truncated": truncated,
+        "datasets": dataset_metadata
+    }
+
+
+def execute_query_response(spark, query, max_rows=100, timeout_seconds=60):
+    """Return SQL query results or a structured, user-safe error."""
+
+    try:
+        result = execute_query_result(
+            spark,
+            query,
+            max_rows=max_rows,
+            timeout_seconds=timeout_seconds
+        )
+
+        return {
+            "status": "success",
+            "data": result,
+            "error": None
+        }
+
+    except TimeoutError:
+        return {
+            "status": "error",
+            "data": None,
+            "error": {
+                "code": "QUERY_TIMEOUT",
+                "message": "The query took too long. Please simplify it or try again."
+            }
+        }
+
+    except FileNotFoundError:
+        return {
+            "status": "error",
+            "data": None,
+            "error": {
+                "code": "DATASET_UNAVAILABLE",
+                "message": "A required dataset is currently unavailable."
+            }
+        }
+
+    except ValueError as exc:
+        return {
+            "status": "error",
+            "data": None,
+            "error": {
+                "code": "INVALID_QUERY",
+                "message": str(exc)
+            }
+        }
+
+    except Exception:
+        return {
+            "status": "error",
+            "data": None,
+            "error": {
+                "code": "QUERY_EXECUTION_FAILED",
+                "message": "The query could not be completed due to an internal error."
+            }
+        }
+
+
+if __name__ == "__main__":
+    print("CommerceIQ SQL Analyst module loaded.")
+
+========== src\agents\sql_security.py ==========
+import sqlglot
+from sqlglot import exp
+
+from src.agents.registry import list_datasets
+
+
+def get_allowed_tables():
+    """Return registered datasets permitted for SQL access."""
+    return {name.lower() for name in list_datasets()}
+
+
+def validate_read_only_query(query):
+    """Validate a single read-only SELECT query against the dataset allowlist."""
+
+    if not isinstance(query, str) or not query.strip():
+        raise ValueError("SQL query cannot be empty.")
+
+    if len(query) > 20000:
+        raise ValueError("SQL query exceeds the maximum allowed length.")
+
+    try:
+        statements = sqlglot.parse(query, read="spark")
+    except Exception as exc:
+        raise ValueError(f"Invalid SQL syntax: {exc}") from exc
+
+    if len(statements) != 1 or statements[0] is None:
+        raise ValueError("Exactly one SQL statement is permitted.")
+
+    tree = statements[0]
+
+    if not isinstance(tree, exp.Query):
+        raise ValueError("Only SELECT queries are permitted.")
+
+    # Reject write-related operations anywhere in the query tree.
+    forbidden_names = {
+        "Insert", "Update", "Delete", "Create", "Drop",
+        "Alter", "Merge", "Command", "Transaction",
+        "Grant", "Revoke", "TruncateTable"
+    }
+
+    for node in tree.walk():
+        if type(node).__name__ in forbidden_names:
+            raise ValueError("Query contains a prohibited SQL operation.")
+
+    if tree.args.get("into") is not None:
+        raise ValueError("SELECT INTO operations are not permitted.")
+
+    # CTE names are allowed as query references, but not as physical tables.
+    cte_names = {
+        cte.alias_or_name.lower()
+        for cte in tree.find_all(exp.CTE)
+        if cte.alias_or_name
+    }
+
+    allowed_tables = get_allowed_tables()
+
+    for table in tree.find_all(exp.Table):
+        table_name = table.name.lower()
+
+        if table.args.get("db") or table.args.get("catalog"):
+            raise ValueError("Schema-qualified table references are not permitted.")
+
+        if table_name in cte_names:
+            continue
+
+        if table_name not in allowed_tables:
+            raise ValueError(f"Table is not registered or permitted: {table.name}")
+
+    return tree.sql(dialect="spark")
+
+
+if __name__ == "__main__":
+    print("Registered tables:", len(get_allowed_tables()))
+    print("SQL security module ready.")
+
+def get_referenced_tables(query):
+    """Return registered physical datasets referenced by a validated query."""
+
+    safe_query = validate_read_only_query(query)
+    tree = sqlglot.parse_one(safe_query, read="spark")
+
+    cte_names = {
+        cte.alias_or_name.lower()
+        for cte in tree.find_all(exp.CTE)
+        if cte.alias_or_name
+    }
+
+    registered_names = {
+        name.lower(): name
+        for name in list_datasets()
+    }
+
+    referenced = []
+
+    for table in tree.find_all(exp.Table):
+        table_name = table.name.lower()
+
+        if table_name in cte_names:
+            continue
+
+        registered_name = registered_names.get(table_name)
+
+        if registered_name and registered_name not in referenced:
+            referenced.append(registered_name)
+
+    return referenced
+
+========== src\ml\review_analytics.py ==========
+import os
+import re
+import json
+import joblib
+import pandas as pd
+from collections import Counter
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DATA_PATH = os.path.join(ROOT, "data", "raw", "olist", "olist_order_reviews_dataset.csv")
+MODEL_PATH = os.path.join(ROOT, "models", "review_sentiment", "olist_review_sentiment.joblib")
+REPORT_DIR = os.path.join(ROOT, "reports")
+
+os.makedirs(REPORT_DIR, exist_ok=True)
+
+print("=" * 60)
+print("COMMERCEIQ - CUSTOMER REVIEW ANALYTICS")
+print("=" * 60)
+
+df = pd.read_csv(DATA_PATH)
+
+for col in ["review_comment_title", "review_comment_message"]:
+    df[col] = df[col].fillna("").astype(str)
+
+df["review_text"] = (
+    df["review_comment_title"].str.strip() + " " +
+    df["review_comment_message"].str.strip()
+).str.strip()
+
+df["review_creation_date"] = pd.to_datetime(
+    df["review_creation_date"], errors="coerce"
+)
+
+df = df[df["review_text"] != ""].copy()
+
+print("\nLoading saved sentiment model...")
+model = joblib.load(MODEL_PATH)
+
+print("Classifying", len(df), "written reviews...")
+df["predicted_sentiment"] = model.predict(df["review_text"])
+
+# 1. Overall sentiment distribution
+sentiment_counts = df["predicted_sentiment"].value_counts()
+sentiment_percentages = (
+    df["predicted_sentiment"].value_counts(normalize=True) * 100
+)
+
+overall = {}
+for sentiment in ["positive", "neutral", "negative"]:
+    overall[sentiment] = {
+        "count": int(sentiment_counts.get(sentiment, 0)),
+        "percentage": round(float(sentiment_percentages.get(sentiment, 0)), 2)
+    }
+
+print("\n===== OVERALL PREDICTED SENTIMENT =====")
+for sentiment, values in overall.items():
+    print(
+        sentiment.upper(),
+        "| Count:", values["count"],
+        "| Percentage:", values["percentage"], "%"
+    )
+
+# 2. Sentiment by actual star rating
+rating_table = pd.crosstab(
+    df["review_score"],
+    df["predicted_sentiment"]
+).reindex(columns=["negative", "neutral", "positive"], fill_value=0)
+
+rating_table.index.name = "review_score"
+rating_table.to_csv(
+    os.path.join(REPORT_DIR, "review_sentiment_by_rating.csv")
+)
+
+print("\n===== SENTIMENT BY STAR RATING =====")
+print(rating_table.to_string())
+
+# 3. Monthly sentiment trends
+df["review_month"] = df["review_creation_date"].dt.to_period("M").astype(str)
+
+monthly = pd.crosstab(
+    df["review_month"],
+    df["predicted_sentiment"]
+).reindex(columns=["negative", "neutral", "positive"], fill_value=0)
+
+monthly.index.name = "review_month"
+monthly.to_csv(
+    os.path.join(REPORT_DIR, "review_sentiment_monthly.csv")
+)
+
+print("\n===== MONTHLY SENTIMENT COUNTS =====")
+print(monthly.to_string())
+
+# 4. Common terms in predicted negative reviews
+stop_words = {
+    "a", "o", "os", "as", "um", "uma", "uns", "umas",
+    "de", "do", "da", "dos", "das", "em", "no", "na",
+    "nos", "nas", "por", "para", "com", "sem", "e", "ou",
+    "que", "se", "foi", "ser", "ter", "ao", "aos", "mais",
+    "muito", "muita", "meu", "minha", "seu", "sua",
+    "the", "and", "is", "it", "to", "of", "in",
+    "produto", "loja", "compra", "comprar"
+}
+
+negative_texts = df.loc[
+    df["predicted_sentiment"] == "negative", "review_text"
+]
+
+tokens = []
+for text in negative_texts:
+    words = re.findall(r"[a-zA-ZÀ-ÿ]{3,}", text.lower())
+    tokens.extend(
+        word for word in words
+        if word not in stop_words
+    )
+
+top_negative_terms = Counter(tokens).most_common(20)
+
+print("\n===== TOP TERMS IN PREDICTED NEGATIVE REVIEWS =====")
+for term, count in top_negative_terms:
+    print(f"{term}: {count}")
+
+# 5. Save full predictions
+prediction_path = os.path.join(
+    REPORT_DIR, "review_sentiment_full_predictions.csv"
+)
+
+df[[
+    "review_id",
+    "order_id",
+    "review_score",
+    "review_creation_date",
+    "review_text",
+    "predicted_sentiment"
+]].to_csv(prediction_path, index=False, encoding="utf-8-sig")
+
+# 6. Save consolidated analytics report
+monthly_records = []
+for month, row in monthly.iterrows():
+    monthly_records.append({
+        "month": month,
+        "negative": int(row["negative"]),
+        "neutral": int(row["neutral"]),
+        "positive": int(row["positive"])
+    })
+
+rating_records = []
+for rating, row in rating_table.iterrows():
+    rating_records.append({
+        "review_score": int(rating),
+        "negative": int(row["negative"]),
+        "neutral": int(row["neutral"]),
+        "positive": int(row["positive"])
+    })
+
+results = {
+    "project": "CommerceIQ",
+    "analysis": "Olist Customer Review Sentiment Analytics",
+    "model": "TF-IDF + Logistic Regression - Baseline V1",
+    "prediction_basis": "Model predictions on all written reviews; not independent evaluation",
+    "total_original_reviews": int(pd.read_csv(DATA_PATH, usecols=["review_id"]).shape[0]),
+    "written_reviews_analyzed": int(len(df)),
+    "missing_review_dates": int(df["review_creation_date"].isna().sum()),
+    "date_start": str(df["review_creation_date"].min().date()),
+    "date_end": str(df["review_creation_date"].max().date()),
+    "overall_sentiment": overall,
+    "sentiment_by_rating": rating_records,
+    "monthly_sentiment": monthly_records,
+    "top_negative_terms": [
+        {"term": term, "count": int(count)}
+        for term, count in top_negative_terms
+    ],
+    "limitations": [
+        "Predicted sentiment is based on a rating-supervised proxy model.",
+        "Predictions on training examples are not independent evaluation.",
+        "Frequent negative terms are descriptive, not verified causes of dissatisfaction.",
+        "Portuguese comments are retained in their original language."
+    ]
+}
+
+json_path = os.path.join(
+    REPORT_DIR, "review_analytics_summary.json"
+)
+
+with open(json_path, "w", encoding="utf-8") as f:
+    json.dump(results, f, indent=4, ensure_ascii=False)
+
+print("\n===== SAVED ANALYTICS =====")
+print("JSON:", json_path)
+print("Monthly CSV:", os.path.join(REPORT_DIR, "review_sentiment_monthly.csv"))
+print("Rating CSV:", os.path.join(REPORT_DIR, "review_sentiment_by_rating.csv"))
+print("Full predictions:", prediction_path)
+
+print("\nREVIEW ANALYTICS COMPLETED.")
+
+========== config\agents\dataset_registry.json ==========
+{
+  "project": "CommerceIQ",
+  "registry_version": "1.0",
+  "default_format": "parquet",
+  "datasets": {
+    "als": {
+      "path": "data/processed/analytics/als/als_recommendations_top10",
+      "category": "recommendations",
+      "provenance": "model_output_from_olist",
+      "description": "Top 10 product recommendations per user."
+    },
+    "category_sales": {
+      "path": "data/processed/analytics/category_sales",
+      "category": "sales",
+      "provenance": "olist_derived",
+      "description": "Revenue, order counts and item counts by product category."
+    },
+    "churn_snapshots": {
+      "path": "data/processed/analytics/churn_snapshots",
+      "category": "customer_prediction",
+      "provenance": "olist_derived",
+      "description": "Customer historical features and future purchase outcome labels."
+    },
+    "churn_snapshots_v2": {
+      "path": "data/processed/analytics/churn_snapshots_v2",
+      "category": "customer_prediction",
+      "provenance": "olist_derived",
+      "description": "Extended customer historical and future purchase features."
+    },
+    "customer_retention_analysis": {
+      "path": "data/processed/analytics/customer_retention_analysis",
+      "category": "customer_analytics",
+      "provenance": "olist_derived",
+      "description": "Customer retention and spending summaries by cluster and recency group."
+    },
+    "customer_rfm": {
+      "path": "data/processed/analytics/customer_rfm",
+      "category": "customer_analytics",
+      "provenance": "olist_derived",
+      "description": "Customer recency, frequency and monetary metrics."
+    },
+    "customer_segments": {
+      "path": "data/processed/analytics/customer_segments",
+      "category": "customer_analytics",
+      "provenance": "model_output_from_olist",
+      "description": "Customer RFM features with assigned cluster labels."
+    },
+    "customer_segment_analysis": {
+      "path": "data/processed/analytics/customer_segment_analysis",
+      "category": "customer_analytics",
+      "provenance": "olist_derived",
+      "description": "Customer counts, spending and purchase behavior by segment."
+    },
+    "kmeans_tuning": {
+      "path": "data/processed/analytics/kmeans_tuning",
+      "category": "model_evaluation",
+      "provenance": "model_evaluation_from_olist",
+      "description": "K-means cluster counts and silhouette scores."
+    },
+    "market_basket": {
+      "path": "data/processed/analytics/market_basket/product_association_rules",
+      "category": "market_basket",
+      "provenance": "olist_derived",
+      "description": "Product association rules from genuine Olist transactions."
+    },
+    "market_basket_synthetic": {
+      "path": "data/processed/analytics/market_basket_synthetic/augmented_model/association_rules",
+      "category": "market_basket",
+      "provenance": "synthetic_augmented",
+      "description": "Association rules learned from synthetic-augmented baskets. Not independent real-world evidence."
+    },
+    "monthly_revenue": {
+      "path": "data/processed/analytics/monthly_revenue",
+      "category": "sales",
+      "provenance": "olist_derived",
+      "description": "Monthly revenue and order counts."
+    },
+    "order_status_analysis": {
+      "path": "data/processed/analytics/order_status_analysis",
+      "category": "operations",
+      "provenance": "olist_derived",
+      "description": "Order counts and recorded item value by order status."
+    },
+    "overall_business_kpis": {
+      "path": "data/processed/analytics/overall_business_kpis",
+      "category": "business_kpis",
+      "provenance": "olist_derived",
+      "description": "Overall revenue, orders, freight and average order value."
+    },
+    "regional_sales": {
+      "path": "data/processed/analytics/regional_sales",
+      "category": "sales",
+      "provenance": "olist_derived",
+      "description": "Revenue, orders and items by customer state."
+    },
+    "repeat_purchase_v3": {
+      "path": "data/processed/analytics/repeat_purchase_v3/repeat_180d",
+      "category": "customer_prediction",
+      "provenance": "olist_derived",
+      "description": "Order features and 180-day repeat-purchase labels."
+    },
+    "status_aware_kpis": {
+      "path": "data/processed/analytics/status_aware_kpis",
+      "category": "business_kpis",
+      "provenance": "olist_derived",
+      "description": "Overall order-status counts and delivered and canceled revenue metrics."
+    },
+    "market_basket_synthetic_baskets": {
+      "path": "data/processed/analytics/market_basket_synthetic/synthetic_baskets",
+      "category": "market_basket",
+      "provenance": "synthetic",
+      "description": "Generated synthetic shopping baskets. Not genuine customer transactions."
+    },
+    "market_basket_combined_baskets": {
+      "path": "data/processed/analytics/market_basket_synthetic/combined_baskets",
+      "category": "market_basket",
+      "provenance": "mixed_real_and_synthetic",
+      "description": "Combined genuine Olist and synthetic baskets. Use the source column to distinguish them."
+    },
+    "market_basket_rule_comparison": {
+      "path": "data/processed/analytics/market_basket_synthetic/rule_comparison",
+      "category": "market_basket",
+      "provenance": "mixed_real_and_synthetic",
+      "description": "Comparison of genuine Olist association rules against synthetic-augmented rules."
+    },
+    "als_augmented_train": {
+      "path": "data/processed/analytics/als/augmented_train",
+      "category": "recommendations",
+      "provenance": "mixed_real_and_synthetic",
+      "description": "ALS training interactions with real and synthetic records."
+    },
+    "als_item_id_map": {
+      "path": "data/processed/analytics/als/item_id_map",
+      "category": "recommendations",
+      "provenance": "olist_derived",
+      "description": "Product identifier to ALS item index mapping."
+    },
+    "als_olist_interactions": {
+      "path": "data/processed/analytics/als/olist_interactions",
+      "category": "recommendations",
+      "provenance": "olist_derived",
+      "description": "Genuine Olist customer-product interactions."
+    },
+    "als_real_test": {
+      "path": "data/processed/analytics/als/real_test",
+      "category": "model_evaluation",
+      "provenance": "olist_derived",
+      "description": "Held-out genuine Olist interactions for ALS evaluation."
+    },
+    "als_real_train": {
+      "path": "data/processed/analytics/als/real_train",
+      "category": "recommendations",
+      "provenance": "olist_derived",
+      "description": "Genuine Olist training interactions for ALS."
+    },
+    "als_synthetic_interactions": {
+      "path": "data/processed/analytics/als/synthetic_interactions",
+      "category": "recommendations",
+      "provenance": "synthetic",
+      "description": "Synthetic interactions, not genuine customer behavior."
+    },
+    "als_user_id_map": {
+      "path": "data/processed/analytics/als/user_id_map",
+      "category": "recommendations",
+      "provenance": "olist_derived",
+      "description": "Customer identifier to ALS user index mapping."
+    },
+    "market_basket_final_rules": {
+      "path": "data/processed/analytics/market_basket/final_association_rules",
+      "category": "market_basket",
+      "provenance": "olist_derived",
+      "description": "Final product association rules."
+    },
+    "market_basket_category_rules": {
+      "path": "data/processed/analytics/market_basket/readable_association_rules",
+      "category": "market_basket",
+      "provenance": "olist_derived",
+      "description": "Readable product-category association rules."
+    },
+    "market_basket_frequent_itemsets": {
+      "path": "data/processed/analytics/market_basket/product_frequent_itemsets",
+      "category": "market_basket",
+      "provenance": "olist_derived",
+      "description": "Frequent product itemsets and transaction frequencies."
+    },
+    "repeat_purchase_90d": {
+      "path": "data/processed/analytics/repeat_purchase_v3/repeat_90d",
+      "category": "customer_prediction",
+      "provenance": "olist_derived",
+      "description": "Order features and 90-day repeat-purchase labels."
+    }
+  }
+}
+
+========== BASELINE TESTS ==========
+................................                                         [100%]
+32 passed in 45.44s
+SUCCESS: The process with PID 8680 (child process of PID 22176) has been terminated.
+SUCCESS: The process with PID 22176 (child process of PID 26744) has been terminated.
+SUCCESS: The process with PID 26744 (child process of PID 29080) has been terminated.
+
